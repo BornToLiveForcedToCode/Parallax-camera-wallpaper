@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'; img-src 'self' data:; media-src 'self' blob:">
+  <title>Орбита</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M12 18v3m-5 0h10"/></symbol>
+    <symbol id="cam" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></symbol>
+    <symbol id="cursor" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1.5-.86l13 8a1 1 0 0 1 0 1.72l-13 8A1 1 0 0 1 6 20Z"/></symbol>
+    <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M2 12h4m12 0h4M12 2v4m0 12v4"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+  </svg>
+  <header>
+    <div id="title">
+      <svg class="brand" viewBox="0 0 36 36"><circle cx="18" cy="18" r="11.6"/><ellipse cx="18" cy="18" rx="18" ry="5.5" transform="rotate(-32 18 18)"/><circle cx="31" cy="7" r="2.1" fill="currentColor" stroke="none"/></svg>
+      <strong>Орбита</strong>
+    </div>
+    <div class="chooser">
+      <button id="prev" title="Предыдущая сцена (←)" aria-label="Предыдущая сцена"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+      <select id="scene" aria-label="Выбрать сцену">
+        <option value="portal">Реактор</option><option value="fuji">Озеро Фудзи</option>
+        <option value="ocean">Медузы</option><option value="city">Ночной город</option>
+        <option value="space">Кольца планеты</option>
+        <option value="taiga">Зимняя тайга</option><option value="boreal">Тайга · кубы</option>
+      </select>
+      <button id="next" title="Следующая сцена (→)" aria-label="Следующая сцена"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+    </div>
+    <button id="meter" title="Частота отрисовки и настройки">— FPS</button>
+    <button id="debug" title="Отладка трекинга (F3)" aria-label="Отладка трекинга" aria-pressed="false">F3</button>
+    <button id="settings" title="Настройки" aria-label="Настройки"><svg><use href="#sliders"/></svg></button>
+    <button id="full" title="На весь экран (F11)" aria-label="На весь экран"><svg><use href="#expand"/></svg></button>
+    <span class="divider"></span>
+    <button id="minimize" title="Свернуть" aria-label="Свернуть"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    <button id="maximize" title="Развернуть" aria-label="Развернуть"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button>
+    <button id="exit" title="Выйти" aria-label="Выйти"><svg><use href="#close"/></svg></button>
+  </header>
+  <main>
+    <canvas id="space" aria-label="Интерактивная трёхмерная сцена"></canvas>
+    <aside id="inspector" hidden aria-label="Отладка трекинга">
+      <div class="inspectTitle"><strong>Трекинг</strong><span id="sampleRate"></span>
+        <button id="closeDebug" title="Закрыть (F3)" aria-label="Закрыть отладку"><svg><use href="#close"/></svg></button>
+      </div>
+      <div class="monitor">
+        <canvas id="overlay" width="640" height="480"></canvas>
+        <span id="noFrame">Выберите «Камера» в окне приложения</span>
+      </div>
+      <div class="readout"><span id="signal"></span><span>см от центра</span></div>
+      <div class="axes"><div>X <b id="dx">—</b></div><div>Y <b id="dy">—</b></div><div>Z <b id="dz">—</b></div></div>
+      <div class="readout"><span>До экрана</span><strong id="liveDistance">—</strong></div>
+      <div class="legend"><span>Радужки</span><span>Центр глаз</span><span>Контур лица</span></div>
+    </aside>
+    <div id="loading">Загружаем сцену…</div>
+    <div id="toast" role="status" hidden></div>
+  </main>
+  <footer>
+    <section class="modes">
+      <div class="segmented">
+        <button data-mode="camera" title="Отслеживать положение головы"><svg><use href="#cam"/></svg>Камера</button>
+        <button data-mode="mouse" aria-pressed="true"><svg><use href="#cursor"/></svg>Мышь</button>
+        <button data-mode="demo"><svg><use href="#play"/></svg>Демо</button>
+      </div>
+      <div class="help"><span id="lamp"></span><span id="status" role="status">Двигайте мышью над сценой</span>
+        <button id="center" title="Смотреть прямо и задать центр (C)" hidden><svg><use href="#target"/></svg>Задать центр</button>
+      </div>
+    </section>
+    <section class="depth">
+      <label for="depth">Глубина <output id="value"></output></label>
+      <input type="range" min="0" max="180" value="100" step="5" id="depth" />
+    </section>
+    <button id="apply" class="primary" disabled><svg><use href="#monitor"/></svg>На рабочий стол</button>
+  </footer>
+  <dialog id="options">
+    <div class="caption"><h2>Настройки</h2><button id="done" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+    <div id="rates">Замер частоты кадров…</div>
+    <h3>Вход в Windows</h3>
+    <label>Запускать сразу на рабочем столе<input type="checkbox" id="login" disabled></label>
+    <label>Включать камеру при входе<input type="checkbox" id="loginCamera" disabled></label>
+    <p id="loginHint">Последняя сцена откроется за значками без окна предпросмотра.</p>
+    <h3>Камера</h3>
+    <label>Экономный режим<input type="checkbox" id="eco"></label>
+    <p>Если обои закрыты окном или лицо не видно 15 секунд, камера выключается. Модель остаётся в памяти ещё 2 минуты. Пока обои видны, камера просыпается по вводу или для короткой проверки раз в минуту.</p>
+    <h3>Графика</h3>
+    <label>Снижать нагрузку в покое<input id="adaptive" type="checkbox"></label>
+    <p>В покое действует лимит 30 кадров/с, при движении — выбранная частота. Для экономии памяти после перезапуска отключается сглаживание краёв (MSAA).</p>
+    <label>Лимит кадров<select id="fps"><option>30</option><option>60</option><option>90</option><option>120</option><option>144</option><option>165</option></select></label>
+    <label>Разрешение сцены<select id="quality"><option value="1">До 1 Мп</option><option value="1.6">До 1,6 Мп</option><option value="2.304">До 1920 × 1200</option><option value="8.4">До 4K</option></select></label>
+    <label>Движение объектов<input id="motion" type="checkbox"></label>
+    <h3>Перспектива</h3>
+    <label>Диагональ экрана, дюймы<input id="diagonal" type="number" min="10" max="65" step=".1"></label>
+    <div class="rangeBox">
+      <label>Авторасстояние<input id="autoDistance" type="checkbox"></label>
+      <div class="rangeLine"><span id="rangeState"></span><button id="rangeSetup">Калибровать</button></div>
+    </div>
+    <label id="manualRow">От глаз до экрана, см<input id="distance" type="number" min="30" max="150"></label>
+    <label>Межзрачковое расстояние, мм<input id="ipd" type="number" min="45" max="85"></label>
+    <label>Фиксация в покое<select id="stability"><option value="0">Выключена</option><option value="0.62">Лёгкая</option><option value="1">По замерам</option><option value="1.4">Усиленная</option></select></label>
+    <label>Сглаживание<select id="smooth"><option value="0.65">Лёгкое</option><option value="1">Обычное</option><option value="1.6">Сильное</option></select></label>
+    <label>Зеркальный трекинг камеры<input id="reverse" type="checkbox"></label>
+    <p>Фиксация удерживает ракурс, когда вы замираете. Чтобы остановить и анимацию самой сцены, отключите «Движение объектов».</p>
+  </dialog>
+  <dialog id="rangeDialog" aria-labelledby="rangeTitle">
+    <div class="rangeTag">ПЕРСПЕКТИВА&ensp; / &ensp;КАМЕРА</div>
+    <h2 id="rangeTitle">Расстояние до экрана</h2>
+    <div id="rangeIntro">
+      <p>Измерьте расстояние от экрана до уровня глаз по перпендикуляру к экрану. Сядьте по центру на этом расстоянии.</p>
+      <label>От глаз до экрана, см<input id="referenceCm" type="number" min="30" max="150" step=".5" value="50" required></label>
+      <p>После отсчёта смотрите прямо в камеру около 4 секунд. Сохраним на компьютере только масштаб, опорное расстояние и параметры камеры. Видео и звук не записываются.</p>
+    </div>
+    <div id="rangeLive" hidden>
+      <div id="rangeNumber"></div>
+      <progress id="rangeProgress" max="1" value="0"></progress>
+    </div>
+    <p id="rangeNote" role="status"></p>
+    <div class="actions"><button id="rangeCancel">Отмена</button><button class="primary" id="rangeStart">Начать с камерой</button></div>
+  </dialog>
+  <dialog id="consent">
+    <h2>Включать камеру при входе в Windows?</h2>
+    <p>При каждом автоматическом запуске обоев «Орбита» будет включать камеру в фоне без нового запроса. Обработка идёт на компьютере без записи видео и звука.</p>
+    <p>Остановить камеру можно через значок рядом с часами. Для отмены будущих включений отключите этот параметр в настройках.</p>
+    <div class="actions"><button id="denyLogin">Отмена</button><button class="primary" id="allowLogin">Разрешить</button></div>
+  </dialog>
+  <dialog id="privacy">
+    <h2>Включить трекинг головы?</h2>
+    <p>Сядьте по центру и посмотрите в камеру. Для оценки расстояния в сантиметрах один раз пройдите калибровку в настройках перспективы.</p>
+    <p>В экономном режиме камера засыпает и ненадолго включается для проверки присутствия раз в минуту.</p>
+    <p>Изображение обрабатывается на компьютере без записи видео и звука. Камера продолжит работать в режиме обоев. Чтобы выключить её, выберите «Мышь» или «Демо».</p>
+    <div class="actions"><button id="cancel">Отмена</button><button class="primary" id="allow">Включить камеру</button></div>
+  </dialog>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
