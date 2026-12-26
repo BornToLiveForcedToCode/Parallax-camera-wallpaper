@@ -12,9 +12,9 @@ const axes=['x','y','z'];
 // Lock around any resting pose, independently on the three axes. Unlike a
 // deadband on every sample, this does not consume slow movement while active.
 class Axis {
-  constructor(depth){
+  constructor(depth,initial=0){
     this.z=depth;
-    this.anchor=0;this.velocity=0;this.position=0;this.last=0;
+    this.anchor=this.position=this.last=initial;this.velocity=0;
     this.locked=true;this.window=[];this.released=-Infinity;
     this.confirmDepth=false;
     this.confirmLateral=false;
@@ -104,13 +104,84 @@ class Axis {
 // Exact solution of a critically damped spring at the display frame rate.
 // Position and velocity stay continuous when a new webcam sample arrives.
 export class EyeFilter {
-  constructor(){this.v=zero()}
-  step(eye,goal,dt,mode,found,options,frontal=true,reference=null){
+  constructor(){this.v=zero();this.waiting=false;this.blend=null;this.parking=null}
+  rebaseOnReturn(){
+    // Hidden motion belongs to neither the scene nor the spring velocity.
+    // Wait for a confirmed, fresh reading, including after worker eviction.
+    this.hold();
+    this.parking=null;
+    this.awaitingPose=true;
+  }
+  clearReference(){
+    if(this.relative || this.awaitingPose)this.hold(true);
+    this.relative=null;
+    this.awaitingPose=false;
+  }
+  hold(resume=false){
+    // A camera restart can involve several resets before a usable sample.
+    // Do not lose the handover when a later reset sees only a missing face.
+    if(resume)this.resume=true;
+    if(this.waiting)return;
+    // Keep the last rendered point, including its calibrated Z offset.
+    // Sensor resets and missed presence probes must never move it.
+    this.waiting=true;
+    this.blend=null;
+    this.parking=null;
+    this.v=zero();
+  }
+  center(view,options,reference){
+    this.hold();
+    this.parking=null;
+    view.x=view.y=0;
+    view.z=reference==null?0:options.distance-reference;
+  }
+  idle(view,dt,options,reference){
+    this.hold();
+    // Visible camera-idle behavior cannot override the chosen return view.
+    if(this.awaitingPose || !options.idleView){this.parking=null;return;}
+    const z=reference==null?0:options.distance-reference;
+    if(view.x===0 && view.y===0 && view.z===z){this.parking=null;return;}
+    const p=this.parking??={from:{...view},elapsed:0};
+    p.elapsed+=Math.min(dt,.04);
+    const u=clamp(p.elapsed/.58,0,1);
+    const w=u*u*u*(10+u*(6*u-15));
+    if(u===1){this.center(view,options,reference);return;}
+    view.x=p.from.x*(1-w);
+    view.y=p.from.y*(1-w);
+    view.z=mix(p.from.z,z,w);
+  }
+  step(view,goal,dt,mode,found,options,frontal=true,reference=null){
+    if(mode==='camera' && !found){this.hold();return;}
+    if(mode==='camera' && this.awaitingPose){
+      // Keep the original sensor calibration for F3 and absolute distance.
+      // Pair the displayed eye with the new pose, in their respective units.
+      this.relative={eye:{...view},pose:{...goal},reverse:!!options.reverse};
+      this.waiting=this.resume=this.awaitingPose=false;
+      this.parking=this.blend=null;
+      this.v=zero();
+      return;
+    }
+    const start=this.waiting;
+    if(start){
+      this.waiting=false;
+      this.parking=null;
+      this.blend={from:{...view},live:zero(),elapsed:0,resume:mode==='camera' && !!this.resume};
+      this.resume=false;
+    }
+    // The spring follows new measurements independently of the blend.
+    // Feeding the displayed position back into it would add tracking lag.
+    const transition=this.blend;
+    const eye=transition?.live??view;
+    const anchor=mode==='camera' && this.relative;
     for(const k of axes){
       // Scale the motion only. A saved calibration sets the physical origin
       // independently of the parallax strength slider.
       const origin=k==='z' && mode==='camera' && reference!=null ? options.distance-reference : 0;
-      const target=origin+goal[k]*options.depth*.01;
+      const sign=k==='x' && anchor && anchor.reverse!==!!options.reverse ? -1 : 1;
+      const target=anchor
+        ? anchor.eye[k]+(goal[k]-sign*anchor.pose[k])*options.depth*.01
+        : origin+goal[k]*options.depth*.01;
+      if(start){eye[k]=target;continue;}
       if(mode!=='camera'){
         this.v[k]=0;
         eye[k]+=(target-eye[k])*alpha(dt,mode==='demo'?.045:.063*options.smooth);
@@ -119,7 +190,7 @@ export class EyeFilter {
       // Respond quickly to a lean, then absorb small depth corrections.
       let tau=.031;
       if(k==='z')tau=frontal ? mix(.032,.019,clamp(Math.abs(eye.z-target)/.85,0,1)) : .046;
-      tau=found ? tau*options.smooth : .15;
+      tau*=options.smooth;
       const omega=1/tau;
       const decay=Math.exp(-dt*omega);
       const a=eye[k]-target;
@@ -130,6 +201,24 @@ export class EyeFilter {
         this.v[k]=0;eye[k]=target;
       }
     }
+    if(!transition)return;
+    const {from,live}=transition;
+    if(start){
+      const gap=Math.hypot(live.x-from.x,live.y-from.y,.45*(live.z-from.z));
+      if(transition.resume){
+        // A first pose close to the parked view can still be followed by
+        // a large correction during exposure or depth stabilization.
+        transition.duration=clamp(.43+gap*.04,.43,.78)*clamp(Math.sqrt(options.smooth??1),.9,1.22);
+      }else{
+        transition.duration=clamp(.20+gap*.029,.20,.53);
+        if(gap<.04)this.blend=null;
+      }
+    }else transition.elapsed+=Math.min(dt,transition.resume?1/30:.025);
+    const u=clamp(transition.elapsed/transition.duration,0,1);
+    // Start and finish a camera wake with zero blend speed and acceleration.
+    const weight=transition.resume ? u*u*u*(10+u*(6*u-15)) : 1-(1+4*u)*(1-u)**4;
+    for(const k of axes)view[k]=u===1 ? live[k] : mix(from[k],live[k],weight);
+    if(u===1)this.blend=null;
   }
 }
 
@@ -137,8 +226,10 @@ export class EyeFilter {
 
 export class HeadPose {
   constructor(){this.reset()}
-  reset(){
-    this.base=null;
+  reset(base=null){
+    this.generation=(this.generation??0)+1;
+    this.base=base;
+    this.candidate=null;
     this.samples=[];
     this.axis={x:new Axis(false),y:new Axis(false),z:new Axis(true)};
     this.interval=42;
@@ -159,7 +250,7 @@ export class HeadPose {
   }
   update(face,now,options,received=now){
     this.lost(now);
-    if(!face)return;
+    if(!face){this.candidate=null;return;}
     if(!this.base){
       this.status='calibrate';
       this.seen=now;
@@ -200,6 +291,18 @@ export class HeadPose {
     const raw={x:(face.x*ratio-b.x)*cmPerPixel,
       y:(face.y*ratio-b.y)*cmPerPixel,z:(1-ratio)*(b.cm??options.distance)};
     const dt=clamp((now-this.seen)*.001,.006,.09);
+    const returning=this.status==='search';
+    if(returning){
+      // A warm or cold restart measures against the same centre. Start the
+      // axes at the fresh pose, without a second unlock from zero.
+      if(face.profile || face.nod){this.candidate=null;return;}
+      const prev=this.candidate;
+      this.candidate={...raw,now};
+      if(!prev || now-prev.now>300 || Math.hypot(raw.x-prev.x,raw.y-prev.y,.55*(raw.z-prev.z))>6)return;
+      this.candidate=null;
+      this.generation++;
+      for(const k of axes)this.axis[k]=new Axis(k==='z',raw[k]);
+    }
     const jump=Math.hypot(raw.x-this.axis.x.position,raw.y-this.axis.y.position,.55*(raw.z-this.axis.z.position));
     if(this.status==='found' && jump>Math.max(4.5,dt*170) && ++this.outliers<3)return;
     this.outliers=0;
@@ -209,7 +312,7 @@ export class HeadPose {
     this.interval=mix(this.interval,dt*1000,.15);
     this.seen=now;
     this.status='found';
-    for(const k of axes)this.axis[k].measure(raw[k],now,dt,options,tilt,this.frontal,received);
+    if(!returning)for(const k of axes)this.axis[k].measure(raw[k],now,dt,options,tilt,this.frontal,received);
   }
   read(now,reverse){
     this.lost(now);
@@ -234,6 +337,7 @@ export class Camera {
     this.head=new HeadPose();
     this.serial=0;
     this.paused=false;
+    this.acceptAfter=-Infinity;
     this.hz=0;
   }
   selectScale(record,enabled){
@@ -242,9 +346,16 @@ export class Camera {
     const gain=activeGain(record,this.source,enabled);
     if(gain!==this.options.rangeGain){
       this.options.rangeGain=gain;
-      this.savedBase=null;
       this.head.reset();
     }
+  }
+  setPaused(hidden){
+    if(this.paused===hidden)return;
+    this.paused=hidden;
+    if(!hidden){this.acceptAfter=performance.now();return;}
+    this.pending?.frame.close();this.pending=null;
+    if(this.running)this.worker?.postMessage({reset:true});
+    this.head.reset(this.head.base);
   }
   stop(warm=false,emptyProbe=false){
     this.serial++;
@@ -259,19 +370,18 @@ export class Camera {
       // A missed automatic check must not extend the original retention period.
       if(!emptyProbe || !this.keepUntil)this.keepUntil=performance.now()+modelMs;
       this.evict=setTimeout(()=>this.release(),Math.max(0,this.keepUntil-performance.now()));
-      if(this.head.base)this.savedBase=this.head.base;
     }else this.release();
     clearTimeout(this.timeout);
     if(this.callback)this.video.cancelVideoFrameCallback(this.callback);
     if(this.video.srcObject)this.video.srcObject.getTracks().forEach(t=>{t.onended=null;t.stop();});
     this.video.srcObject=null;
-    this.head.reset();this.hz=0;
+    // Keep the neutral geometry independent of the frame and worker lifetime.
+    this.head.reset(this.source ? this.head.base : null);this.hz=0;
   }
   release(){
     clearTimeout(this.evict);
     this.keepUntil=0;
     this.worker?.terminate();this.worker=null;this.initialized=false;
-    this.savedBase=null;
   }
   async start(){
     if(!this.running && this.keepUntil && performance.now()>=this.keepUntil)this.release();
@@ -301,7 +411,7 @@ export class Camera {
             if(this.paused||performance.now()-latest.time>65)latest.frame.close();
             else dispatch(latest);
           }
-          if(this.paused){data.frame?.close();return;}
+          if(this.paused || data.time<this.acceptAfter){data.frame?.close();return;}
           this.lastResult=performance.now();
           this.head.update(data.sample,data.time,this.options,this.lastResult);
           this.onRangeSample?.(data.sample,data.time);
@@ -315,31 +425,33 @@ export class Camera {
           }
         };
       });
-      await ready;
-      if(!current())return;
       const v=this.video;
-      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
-        width:{ideal:640},height:{ideal:480},frameRate:{ideal:30,max:30},facingMode:'user'}});
-      if(!current()){stream.getTracks().forEach(t=>t.stop());return;}
-      stream.getVideoTracks()[0].onended=()=>failure('NotReadableError');
-      v.srcObject=stream;
-      await v.play();if(!current())return;
-      const key=sourceKey(stream.getVideoTracks()[0].getSettings(),v.videoWidth,v.videoHeight);
-      if(key!==this.source)this.savedBase=null;
+      // Start the hardware at the same time as the model on cold starts.
+      // A stop or failed model invalidates id even if permission is pending.
+      const opening=async()=>{
+        const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
+          width:{ideal:640},height:{ideal:480},frameRate:{ideal:30,max:30},facingMode:'user'}});
+        if(!current()){stream.getTracks().forEach(t=>t.stop());return;}
+        stream.getVideoTracks()[0].onended=()=>failure('NotReadableError');
+        v.srcObject=stream;
+        await v.play();
+      };
+      await Promise.all([ready,opening()]);
+      if(!current())return;
+      const key=sourceKey(v.srcObject.getVideoTracks()[0].getSettings(),v.videoWidth,v.videoHeight);
+      if(!key || key!==this.source)this.head.reset();
       this.source=key;
       this.selectScale(this.scale,this.autoDistance);
-      if(this.savedBase && this.lastSize===v.videoWidth+'x'+v.videoHeight)this.head.base=this.savedBase;
-      this.savedBase=null;
-      this.lastSize=v.videoWidth+'x'+v.videoHeight;
       this.running=true;
       this.lastResult=performance.now();
+      this.fullRateUntil=this.lastResult+700;
       this.since=performance.now();this.count=0;
       let grabbing=false,accepted=-Infinity;
       const loop=async(now)=>{
         if(!current())return;
         this.callback=v.requestVideoFrameCallback(loop);
         if(this.paused||grabbing||v.readyState<2)return;
-        if(this.options.adaptive && !this.onDebug && !this.onRangeSample && this.head.stable && this.head.side<.1 && this.head.tilt<.1 &&
+        if(now>=this.fullRateUntil && this.options.adaptive && !this.onDebug && !this.onRangeSample && this.head.stable && this.head.side<.1 && this.head.tilt<.1 &&
            !this.head.profile && !this.head.confirming && now-accepted<88)return;
         accepted=now;
         grabbing=true;

@@ -11,7 +11,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Орбита")]
 [assembly: AssemblyProduct("Орбита")]
 [assembly: AssemblyDescription("Объёмные обои с отслеживанием головы")]
-[assembly: AssemblyVersion("2.11.0.0")]
+[assembly: AssemblyVersion("2.16.0.0")]
 
 namespace Orbita {
 internal static class LoginShortcut {
@@ -46,13 +46,17 @@ internal static class LoginShortcut {
 }
 internal sealed partial class Viewer : Form {
     const string Origin="https://orbita.localhost/";
+    const string Page=Origin+"index.html?v=216";
+    string savedView;
     readonly Desktop desktop=new Desktop();
     WebView2 view=new WebView2();
     readonly NotifyIcon icon=new NotifyIcon();
     readonly Timer pulse=new Timer();
     readonly ContextMenuStrip menu=new ContextMenuStrip();
     readonly System.Threading.EventWaitHandle wake;
-    ToolStripItem center, mouse;
+    ToolStripItem center, mouse, cameraSwitch, demo;
+    readonly ToolStripMenuItem returnLast=new ToolStripMenuItem("С последнего ракурса");
+    readonly ToolStripMenuItem returnCenter=new ToolStripMenuItem("Из центра");
     Rectangle normal, beforeFull;
     bool full, maximized, ready, closing, covered;
     string mode="mouse";
@@ -63,7 +67,7 @@ internal sealed partial class Viewer : Form {
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool GetLastInputInfo(ref InputTime info);
     InputTime activity=new InputTime{size=8};
-    bool sleeping;
+    bool sleeping,waitForPointer;
     bool suspended,locked,rebuilding,broken;
     DateTime lastTick=DateTime.UtcNow,ackBy,retryBy,nextRepair,lastRebuild;
     DateTime hiddenSince;
@@ -101,8 +105,18 @@ internal sealed partial class Viewer : Form {
         icon.Text="Орбита";
         menu.Items.Add("Вернуться в окно",null,delegate{Preview();});
         center=menu.Items.Add("Задать центр",null,delegate{Post("center");});
+        var returnView=new ToolStripMenuItem("При возврате");
+        returnLast.Click+=delegate{Post("return-last");};
+        returnCenter.Click+=delegate{Post("return-center");};
+        returnView.DropDownItems.Add(returnLast);
+        returnView.DropDownItems.Add(returnCenter);
+        menu.Items.Add(returnView);
+        cameraSwitch=menu.Items.Add("Выключить камеру",null,delegate{
+            if(mode=="camera")Post("camera-off");
+            else if(mode=="off")Post("camera-on");
+        });
         mouse=menu.Items.Add("Управление мышью",null,delegate{Post("mouse");});
-        menu.Items.Add("Демо",null,delegate{Post("demo");});
+        demo=menu.Items.Add("Демо",null,delegate{Post("demo");});
         menu.Items.Add("Следующая сцена",null,delegate{Post("next");});
         menu.Items.Add("Предыдущая сцена",null,delegate{Post("prev");});
         menu.Items.Add("Отладка трекинга",null,delegate{Post("debug");});
@@ -152,7 +166,7 @@ internal sealed partial class Viewer : Form {
             prefs.IsPinchZoomEnabled=false;
             prefs.AreHostObjectsAllowed=false;
             Web.SetVirtualHostNameToFolderMapping("orbita.localhost",root,CoreWebView2HostResourceAccessKind.Deny);
-            Web.NavigationStarting+=(s,a)=>{a.Cancel=a.Uri!=Origin+"index.html";};
+            Web.NavigationStarting+=(s,a)=>{a.Cancel=a.Uri!=Page;};
             Web.NewWindowRequested+=(s,a)=>{a.Handled=true;};
             Web.PermissionRequested+=(s,a)=>{
                 a.SavesInProfile=false;
@@ -161,8 +175,9 @@ internal sealed partial class Viewer : Form {
                     ?CoreWebView2PermissionState.Allow:CoreWebView2PermissionState.Deny;
             };
             Web.WebMessageReceived+=(s,a)=>{
-                if(a.Source!=Origin+"index.html" || closing)return;
+                if(a.Source!=Page || closing || owner!=view)return;
                 var msg=a.TryGetWebMessageAsString();
+                if(msg=="mode:camera"){Command(msg);return;}
                 BeginInvoke(new Action(delegate {if(!closing && owner==view)Command(msg);}));
             };
             Web.NavigationCompleted+=(s,a)=>{ if(!a.IsSuccess && !closing && owner==view)broken=true; };
@@ -171,7 +186,11 @@ internal sealed partial class Viewer : Form {
                     a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited))
                     if(owner==view)broken=true;
             };
-            Web.Navigate(Origin+"index.html");
+            if(rebuilding && savedView!=null && (mode=="camera" || mode=="off")){
+                await Web.AddScriptToExecuteOnDocumentCreatedAsync("window.orbitaView="+savedView+";");
+                if(closing||owner!=view)return;
+            }
+            Web.Navigate(Page);
             pulse.Start();
         }catch(Exception ex) {
             if(!closing && owner==view){
@@ -249,12 +268,27 @@ internal sealed partial class Viewer : Form {
         Close();
     }
     void Command(string cmd) {
+        if(cmd.StartsWith("view ",StringComparison.Ordinal)){
+            var a=cmd.Split(' ');
+            var xyz=new double[3];
+            if(a.Length!=4)return;
+            for(int i=0;i<3;i++){
+                if(!Double.TryParse(a[i+1],NumberStyles.Float,CultureInfo.InvariantCulture,out xyz[i]) ||
+                   Double.IsNaN(xyz[i]) || Math.Abs(xyz[i])>500)return;
+            }
+            savedView=String.Format(CultureInfo.InvariantCulture,"{{x:{0:R},y:{1:R},z:{2:R}}}",xyz[0],xyz[1],xyz[2]);
+            return;
+        }
         if(distanceSetup && cmd.StartsWith("range-ok ",StringComparison.Ordinal)){
             Console.WriteLine(cmd);
             Environment.ExitCode=0;
             return;
         }
         switch(cmd) {
+          case "return:last":case "return:center":
+            returnLast.Checked=cmd=="return:last";
+            returnCenter.Checked=cmd=="return:center";
+            break;
           case "range-finish":case "range-cancel":
             if(distanceSetup)Close();
             break;
@@ -269,6 +303,7 @@ internal sealed partial class Viewer : Form {
                 if(suspended||locked)Post("suspend");
                 else if(covered||WindowState==FormWindowState.Minimized)Post("hide");
                 if(mode=="camera")Post("restore-camera");
+                else if(mode=="off")Post("camera-off");
                 else if(mode=="demo")Post("demo");
             }
             if(background){attempts=32;Pin();}
@@ -302,9 +337,10 @@ internal sealed partial class Viewer : Form {
             if(ready&&!desktop.Active&&!full)Pin();
             break;
           case "camera-error":
-            icon.ShowBalloonTip(5000,"Орбита","Камера недоступна. Включён режим мыши.",ToolTipIcon.Warning);
+            icon.ShowBalloonTip(5000,"Орбита","Камера недоступна. Повторите включение через меню.",ToolTipIcon.Warning);
             break;
-          case "mode:camera":case "mode:mouse":case "mode:demo":
+          case "mode:camera":case "mode:mouse":case "mode:demo":case "mode:off":
+            waitForPointer=cmd=="mode:mouse" && (mode=="camera" || mode=="off" || waitForPointer);
             sleeping=false;
             mode=cmd.Substring(5);
             RefreshTray();
@@ -320,12 +356,13 @@ internal sealed partial class Viewer : Form {
     }
     void RefreshTray() {
         center.Visible=mode=="camera";
-        mouse.Text=mode=="camera"?"Выключить камеру и включить мышь":"Управление мышью";
+        cameraSwitch.Visible=mode=="camera" || mode=="off";
+        cameraSwitch.Text=mode=="off"?"Включить камеру":"Выключить камеру";
         mouse.Enabled=mode!="mouse";
-        menu.Items[3].Enabled=mode!="demo";
-        pulse.Interval=desktop.Active?(mode=="mouse"&&!covered?16:65):200;
-        lastPoint=new Point(-999999,-999999);
-        if(mode!="camera")icon.Text=mode=="demo"?"Орбита • Демо":"Орбита • Управление мышью";
+        demo.Enabled=mode!="demo";
+        pulse.Interval=desktop.Active?(mode=="mouse"&&!covered?16:mode=="camera"?40:65):200;
+        lastPoint=waitForPointer?Cursor.Position:new Point(-999999,-999999);
+        if(mode!="camera")icon.Text=mode=="demo"?"Орбита • Демо":mode=="off"?"Орбита • Камера выключена":"Орбита • Управление мышью";
     }
     void Pin() {
         if(!desktop.Attach(Handle,background?normal:Bounds)){
@@ -395,15 +432,16 @@ internal sealed partial class Viewer : Form {
                     Post("desktop-error");
                 }else nextRepair=now.AddMilliseconds(950);
             }
-            if(sleeping && !covered && WindowState!=FormWindowState.Minimized){
-                uint last=activity.time;
-                if(GetLastInputInfo(ref activity) && last!=activity.time)Post("activity");
-            }
+        }
+        if(sleeping && !covered && WindowState!=FormWindowState.Minimized){
+            uint last=activity.time;
+            if(GetLastInputInfo(ref activity) && last!=activity.time)Post("activity");
         }
         countdown-=pulse.Interval;
         if(!desktop.Active||mode!="mouse"||!ready||covered)return;
         var p=Cursor.Position;
         if(p==lastPoint)return;
+        waitForPointer=false;
         lastPoint=p;
         var b=desktop.Bounds;
         double x=0,y=0;

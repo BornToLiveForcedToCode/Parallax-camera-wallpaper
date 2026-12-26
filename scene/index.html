@@ -63,7 +63,7 @@
   <footer>
     <section class="modes">
       <div class="segmented">
-        <button data-mode="camera" title="Отслеживать положение головы"><svg><use href="#cam"/></svg>Камера</button>
+        <button data-mode="camera" title="Отслеживать положение головы"><svg><use href="#cam"/></svg><span id="cameraText">Камера</span></button>
         <button data-mode="mouse" aria-pressed="true"><svg><use href="#cursor"/></svg>Мышь</button>
         <button data-mode="demo"><svg><use href="#play"/></svg>Демо</button>
       </div>
@@ -85,6 +85,11 @@
     <label>Включать камеру при входе<input type="checkbox" id="loginCamera" disabled></label>
     <p id="loginHint">Последняя сцена откроется за значками без окна предпросмотра.</p>
     <h3>Камера</h3>
+    <label>При возврате<select id="returnView"><option value="0">С последнего ракурса</option><option value="1">Из центра</option></select></label>
+    <p id="returnHint">Ракурс сохраняется, пока окно закрывает обои. Через 5 минут сцена вернётся в центр.</p>
+    <p>После сворачивания окна сцена реагирует только на новые движения головы.</p>
+    <label>Без камеры<select id="idleView"><option value="0">Последний ракурс</option><option value="1">Плавно в центр</option></select></label>
+    <p>Действует при отключении камеры, когда обои видны.</p>
     <label>Экономный режим<input type="checkbox" id="eco"></label>
     <p>Если обои закрыты окном или лицо не видно 15 секунд, камера выключается. Модель остаётся в памяти ещё 2 минуты. Пока обои видны, камера просыпается по вводу или для короткой проверки раз в минуту.</p>
     <h3>Графика</h3>
@@ -131,9 +136,9 @@
     <h2>Включить трекинг головы?</h2>
     <p>Сядьте по центру и посмотрите в камеру. Для оценки расстояния в сантиметрах один раз пройдите калибровку в настройках перспективы.</p>
     <p>В экономном режиме камера засыпает и ненадолго включается для проверки присутствия раз в минуту.</p>
-    <p>Изображение обрабатывается на компьютере без записи видео и звука. Камера продолжит работать в режиме обоев. Чтобы выключить её, выберите «Мышь» или «Демо».</p>
+    <p>Кадры обрабатываются на этом компьютере без записи видео и звука. В режиме обоев трекинг продолжит работать. Чтобы остановить его, нажмите «Выключить» или выберите «Выключить камеру» в меню значка рядом с часами.</p>
     <div class="actions"><button id="cancel">Отмена</button><button class="primary" id="allow">Включить камеру</button></div>
   </dialog>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=216"></script>
 </body>
 </html>

@@ -23,6 +23,7 @@ internal sealed class Desktop {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr w);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w,out Edges rect);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w,System.Text.StringBuilder name,int max);
     [StructLayout(LayoutKind.Sequential)] struct Edges {public int Left, Top, Right, Bottom;}
@@ -31,10 +32,11 @@ internal sealed class Desktop {
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr wParam,IntPtr lParam);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attr,ref int value,int count);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window,int attr,out int value,int count);
     const int STYLE=-16, EXSTYLE=-20, WS_CHILD=0x40000000, WS_POPUP=unchecked((int)0x80000000);
     const int LAYERED=0x80000, TOOL=0x80, APP=0x40000, NOACTIVATE=0x08000000;
     const uint NOFOCUS=0x0010, FRAME=0x0020, SHOW=0x0040;
-    IntPtr parent, after, hwnd;
+    IntPtr parent, after, hwnd, covering;
     int style, extra;
     Rectangle oldRect;
     internal bool Active {get; private set;}
@@ -48,16 +50,38 @@ internal sealed class Desktop {
         return SetWindowPos(hwnd,after,0,0,0,0,NOFOCUS|0x0001|0x0002);
     }
     internal Rectangle Bounds {get;private set;}
+    static bool CoversArea(IntPtr w,Rectangle area) {
+        Edges r;
+        if(w==IntPtr.Zero || !IsWindowVisible(w) || IsIconic(w) || !GetWindowRect(w,out r))return false;
+        // Some maximized windows leave a thin border inside the work area.
+        int inset=IsZoomed(w)?8:1;
+        return r.Left<=area.Left+inset && r.Top<=area.Top+inset &&
+               r.Right>=area.Right-inset && r.Bottom>=area.Bottom-inset;
+    }
     internal bool Covered() {
         IntPtr fg=GetForegroundWindow();
-        if(fg==IntPtr.Zero||fg==hwnd||fg==parent||fg==GetShellWindow()||IsIconic(fg))return false;
-        var name=new System.Text.StringBuilder(80);
-        GetClassName(fg,name,80);
-        if(name.ToString()=="Progman"||name.ToString()=="WorkerW")return false;
-        Edges r;
+        if(fg!=IntPtr.Zero && (fg==hwnd||fg==parent||fg==GetShellWindow())){
+            covering=IntPtr.Zero;return false;
+        }
         var area=Screen.PrimaryScreen.WorkingArea;
-        return GetWindowRect(fg,out r) && r.Left<=area.Left && r.Top<=area.Top &&
-            r.Right>=area.Right && r.Bottom>=area.Bottom;
+        if(CoversArea(fg,area)){
+            if(fg!=covering){
+                var name=new System.Text.StringBuilder(80);
+                GetClassName(fg,name,80);
+                if(name.ToString()=="Progman"||name.ToString()=="WorkerW"){
+                    covering=IntPtr.Zero;return false;
+                }
+                covering=fg;
+            }
+            return true;
+        }
+        // Taskbar flyouts and dialogs may take focus without uncovering
+        // the wallpaper. Do not accept a new head origin during that time.
+        int cloaked;
+        if(fg!=covering && CoversArea(covering,area) &&
+            DwmGetWindowAttribute(covering,14,out cloaked,4)==0 && cloaked==0)return true;
+        covering=IntPtr.Zero;
+        return false;
     }
     internal static void Drag(IntPtr handle) {
         ReleaseCapture();
@@ -77,7 +101,7 @@ internal sealed class Desktop {
     // Discover Explorer's icon and wallpaper windows. There are two different
     // layouts in use. Never attach to the icon list itself or hide system HWNDs.
     bool Discover() {
-        parent=after=IntPtr.Zero;
+        parent=after=covering=IntPtr.Zero;
         IntPtr pm=FindWindow("Progman",null),result;
         if(pm==IntPtr.Zero)return false;
         SendMessageTimeout(pm,0x052C,new IntPtr(13),new IntPtr(1),2,1000,out result);

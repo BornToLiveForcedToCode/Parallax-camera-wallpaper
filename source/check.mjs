@@ -108,7 +108,7 @@ for(const textures of [[],[new Texture(),new Texture()]]){
 }
 console.log('OK: both winter forests, snow clock, instance transforms, bank coverage');
 
-import {Presence} from '../scene/presence.js';
+import {Presence,CoveredInterval,centerAfterMs} from '../scene/presence.js';
 const economy=new Presence();
 assert.equal(economy.tick(0,true,false,true,true),null);
 assert.equal(economy.tick(1000,true,false,true,false),null);
@@ -378,3 +378,292 @@ for(const sign of [-1,1]){
   assert(slowStart('z',sign,1.5,1.5).peak<5.5);
 }
 console.log('OK: gentle slow start in both directions, small step, depth handover and final position');
+
+
+// Rendering must not use a missing head as a physical origin. Exercise real
+// camera lifecycle methods with no hardware, keeping all values in cm.
+for(const hz of [30,60,165]){
+  const opts={...opt,depth:125};
+  const h=new HeadPose(),filter=new EyeFilter(),view={x:0,y:0,z:0};
+  const sensor=Object.assign(Object.create(Camera.prototype),{
+    head:h,serial:0,video:{srcObject:null},source:src,options:opts,paused:false,running:true
+  });
+  let now=0;
+  const sample=(x,y,z)=>face(10*x/(1-z/50),10*y/(1-z/50),1/(1-z/50));
+  const draw=()=>{
+    const goal=sensor.read(now,false);
+    filter.step(view,goal,1/hz,'camera',sensor.running && h.status==='found',opts,h.frontal,h.base?.cm);
+  };
+  for(let i=0;i<18;i++)h.update(face(),now+=40,opts);
+  for(let i=0;i<50;i++){h.update(sample(5,-3,8),now+=40,opts);draw();}
+  assert(h.stable && Math.abs(view.x-6.25)<.04 && Math.abs(view.z-20)<.08);
+  for(const kind of ['hidden','shortSleep','eviction','restart','lost']){
+    const held={...view},base=h.base;
+    if(kind==='hidden'){
+      sensor.setPaused(true);filter.hold();now+=4000;sensor.setPaused(false);
+    }else if(kind==='lost'){
+      h.update(null,now+=2000,opts);
+    }else{
+      const warm=kind!=='restart';
+      sensor.worker={postMessage(){},terminate(){}};
+      sensor.initialized=true;
+      sensor.stop(warm);now+=18000;
+      if(kind==='eviction'){now+=120000;sensor.release();}
+      if(!warm || kind==='eviction')assert(!sensor.worker);
+    }
+    assert.equal(h.status,'search');
+    assert.equal(h.base,base);
+    for(let i=0;i<30;i++){now+=1000/hz;draw();assert.deepEqual(view,held);}
+    sensor.running=true;
+    // A single bad reacquisition and a subsequent empty frame must not
+    // alter what is visible, nor start any return to the middle.
+    h.update(sample(-7,4,-9),now+=40,opts);draw();assert.deepEqual(view,held);
+    h.update(null,now+=40,opts);draw();assert.deepEqual(view,held);
+    const right=held.x<5;
+    const goal=right ? {x:6.25,y:-3.75,z:20} : {x:2.5,y:-1.25,z:12.5};
+    const found=right?sample(5,-3,8):sample(2,-1,2);
+    for(let j=0;j<2;j++){h.update(found,now+=40,opts);draw();assert.deepEqual(view,held);}
+    assert(h.stable && filter.blend);
+    for(let i=1;i<=hz;i++){
+      const before={...view};
+      now+=1000/hz;h.update(found,now,opts);draw();
+      for(const k of ['x','y','z']){
+        const range=goal[k]-held[k];
+        const diff=(view[k]-before[k])/range;
+        assert(diff>=-1e-7 && diff<6.5/hz);
+        assert((view[k]-held[k])/range<=1.01);
+      }
+    }
+    assert(!filter.blend && !filter.waiting);
+    for(const k of ['x','y','z'])assert(Math.abs(view[k]-goal[k])<.08);
+    sensor.release();
+  }
+  filter.hold();
+  const mouse={x:-5,y:3,z:0};
+  for(let i=0;i<Math.ceil(hz*.15);i++)filter.step(view,mouse,1/hz,'mouse',false,opts);
+  const interrupted={...view};
+  filter.hold();
+  for(let i=0;i<hz;i++)filter.step(view,{x:0,y:0,z:0},1/hz,'camera',false,opts);
+  assert.deepEqual(view,interrupted);
+  filter.step(view,{x:8,y:0,z:4},1/hz,'camera',true,opts,true,50);
+  assert.deepEqual(view,interrupted);
+  for(let i=0;i<hz;i++)filter.step(view,{x:8,y:0,z:4},1/hz,'camera',true,opts,true,50);
+  assert.deepEqual(view,{x:10,y:0,z:15});
+}
+console.log('OK: frozen rendered view, hidden desktop, warm/cold restart, lost face, re-entry, interrupted mouse handover at 30/60/165 Hz');
+
+// Only uninterrupted coverage counts, even with long gaps in timer delivery.
+assert.equal(centerAfterMs,300000);
+{
+  const timer=new CoveredInterval();
+  assert.equal(timer.update(0,true),false);
+  assert.equal(timer.update(299999,false),false);
+  assert.equal(timer.update(300000,true),false);
+  assert.equal(timer.update(599999,true),false);
+  assert.equal(timer.update(600000,true),true);
+  assert.equal(timer.update(650000,true),false);
+  assert.equal(timer.update(690000,false),false);
+  assert.equal(timer.update(700000,true),false);
+  assert.equal(timer.update(1000001,false),true);
+  assert.equal(timer.update(1000002,false),false);
+  assert.equal(timer.update(1200000,true,true),true);
+  assert.equal(timer.update(1200001,false,true),false);
+  assert.equal(timer.update(2000000,false,true),false);
+}
+for(const hz of [30,60,165])for(const ref of [null,50]){
+  const saved={x:6,y:-3,z:18},view={...saved},f=new EyeFilter();
+  const normal={...options,idleView:0},early={...options,idleView:1};
+  const neutral={x:0,y:0,z:ref===null?0:normal.distance-ref};
+  const target={x:3,y:-2,z:2};
+  const track=()=>f.step(view,target,1/hz,'camera',true,normal,true,ref);
+  for(let i=0;i<hz;i++)f.idle(view,1/hz,normal,ref);
+  assert.deepEqual(view,saved);
+  f.center(view,normal,ref);
+  assert.deepEqual(view,neutral);
+  f.idle(view,1/hz,normal,ref);
+  track();
+  assert.deepEqual(view,neutral);
+  for(let i=0;i<Math.ceil(.14*hz);i++)track();
+  assert(view.x>1.5 && view.x<3);
+  for(let i=0;i<hz;i++)track();
+  assert.deepEqual(view,{x:3,y:-2,z:neutral.z+2});
+  for(let i=0;i<hz;i++){
+    const before={...view};
+    f.idle(view,1/hz,early,ref);
+    for(const k of ['x','y','z']){
+      assert(Math.abs(view[k]-neutral[k])<=Math.abs(before[k]-neutral[k])+1e-8);
+      assert(Math.abs(view[k]-before[k])<=10/hz);
+    }
+  }
+  assert.deepEqual(view,neutral);
+  Object.assign(view,saved);
+  for(let i=0;i<Math.ceil(hz*.2);i++)f.idle(view,1/hz,early,ref);
+  const middle={...view};
+  assert(middle.x>0 && middle.x<saved.x);
+  track();
+  assert.deepEqual(view,middle);
+  f.hold();
+  track();
+  assert.deepEqual(view,middle);
+}
+console.log('OK: five minutes continuous coverage, delayed reveal, calibrated centre and both idle modes at 30/60/165 Hz');
+
+// Wake from the last painted eye after the camera has stopped. The live
+// spring still runs at normal speed, independently of this one handover.
+for(const hz of [30,60,165])for(const smooth of [.65,1,1.6]){
+  const opts={...options,idleView:0,smooth,depth:30};
+  const from={x:3,y:-1.2,z:14},to={x:-.6,y:.3,z:8.5};
+  const eye={...from},goal={x:-2,y:1,z:-5},filter=new EyeFilter();
+  const frame=(target=goal,dt=1/hz)=>filter.step(eye,target,dt,'camera',true,opts,true,50);
+  filter.hold(true);
+  filter.idle(eye,1/hz,opts,50);
+  filter.hold();
+  frame(goal,1);
+  assert.deepEqual(eye,from);
+  const duration=filter.blend.duration;
+  assert(filter.blend.resume && duration>.5 && duration<1);
+  let last=0;
+  for(let i=1;i<=hz;i++){
+    frame();
+    const progress=(eye.x-from.x)/(to.x-from.x);
+    if(i/hz<=.1)assert(progress<.065);
+    assert(progress>=last-1e-7 && progress-last<2/(hz*duration));
+    for(const k of ['y','z'])assert(Math.abs(progress-(eye[k]-from[k])/(to[k]-from[k]))<1e-6);
+    last=progress;
+  }
+  assert.deepEqual(eye,to);
+  assert(!filter.blend);
+  // A near-identical first reading must not cancel smoothing of a later
+  // correction. Interrupting the transition starts at exactly that frame.
+  filter.hold(true);
+  frame();
+  assert(filter.blend?.resume);
+  frame({x:10,y:-4,z:10},.3);
+  assert(Math.abs(eye.x-to.x)<.025);
+  const mid={...eye};
+  filter.hold(true);
+  frame(goal,.2);
+  assert.deepEqual(eye,mid);
+}
+console.log('OK: gradual camera wake at every smoothing level, delayed corrections and interrupted wake');
+
+// Move while the desktop is covered. The displaced head is the new input
+// origin, never a target to catch up to. Use real calibrated head estimates.
+for(const hz of [30,60,165])for(const reverse of [false,true])for(const depth of [30,100]){
+  const opts={...opt,depth,smooth:1.6,reverse},head=new HeadPose(),filter=new EyeFilter();
+  const eye={x:0,y:0,z:0},gain=.01*depth,sign=reverse?-1:1;
+  const at=(x,y,z)=>face(10*x/(1-z/50),10*y/(1-z/50),1/(1-z/50));
+  let now=0,next=0;
+  function play(pose,seconds){
+    for(let i=0;i<Math.round(hz*seconds);i++){
+      now+=1000/hz;
+      if(now>=next){head.update(pose,now,opts);next=now+32;}
+      const measured=head.read(now,reverse);
+      filter.step(eye,measured,1/hz,'camera',head.status==='found',opts,head.frontal,head.base?.cm);
+    }
+  }
+  play(at(0,0,0),1.5);play(at(-5,1,4),2.5);
+  assert(head.stable && Math.abs(eye.x+5*gain*sign)<.01);
+  const base=head.base;
+  for(const gap of [2400,17000,150000,300000]){
+    filter.hold(true);head.reset(base);now+=gap;
+    if(gap>=300000)filter.center(eye,opts,base.cm);
+    const parked={...eye};
+    filter.rebaseOnReturn();
+    play(null,.3);
+    assert.deepEqual(eye,parked);
+    const side=gap===17000?-1:1;
+    play(at(7*side,-2,-6),3);
+    assert(head.stable && !filter.blend && !filter.awaitingPose);
+    assert.deepEqual(eye,parked);
+    assert(head.base===base && Math.abs(head.distance-56)<.1);
+    play(at(7*side+2,-3,-3),2.5);
+    assert(Math.abs(eye.x-parked.x-2*gain*sign)<.01);
+    assert(Math.abs(eye.y-parked.y+gain)<.01);
+    assert(Math.abs(eye.z-parked.z-3*gain)<.01);
+    play(at(7*side,-2,-6),2.5);
+    for(const k of ['x','y','z'])assert(Math.abs(eye[k]-parked[k])<.01);
+  }
+  filter.clearReference();
+  play(at(0,0,0),3);
+  assert(Math.abs(eye.x)<.01 && Math.abs(eye.y)<.01 && Math.abs(eye.z-(opts.distance-base.cm))<.01);
+}
+console.log('OK: new head origin, exact hold, XYZ movement, physical distance, repeated cover, mirror and reset');
+
+// Immediate centering must be independent of the 15 s camera timer.
+for(const fromCenter of [false,true])for(const ms of [110,14999,17000,140000,299999,300000,400000]){
+  const interval=new CoveredInterval(),f=new EyeFilter();
+  const prefs={...options,depth:30,idleView:1};
+  const view={x:2,y:-1,z:12},neutral={x:0,y:0,z:10};
+  const expected=fromCenter||ms>=300000?neutral:{...view};
+  f.hold(true);
+  function cover(t,hidden){
+    if(interval.update(t,hidden,fromCenter))f.center(view,prefs,50);
+  }
+  cover(0,true);
+  if(fromCenter)assert.deepEqual(view,neutral);
+  if(ms>=15000){cover(15000,true);f.hold(true);}
+  cover(ms,false);
+  f.rebaseOnReturn();
+  for(let i=0;i<60;i++)f.idle(view,1/60,prefs,50);
+  assert.deepEqual(view,expected);
+  const pose={x:6,y:4,z:-8};
+  for(let i=0;i<120;i++)f.step(view,pose,1/60,'camera',true,prefs,true,50);
+  assert.deepEqual(view,expected);
+  for(let i=0;i<120;i++)f.step(view,{...pose,x:8},1/60,'camera',true,prefs,true,50);
+  assert(Math.abs(view.x-expected.x-.6)<1e-5);
+}
+console.log('OK: last view and immediate centre, short/long cover, visible idle setting and fresh pose');
+
+// Simulate the real startup sequence, including cancellation while the driver
+// still owns the pending request. No camera permission or native device needed.
+{
+  const savedGlobals=['Worker','navigator','document'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]);
+  let worker,opened=0,stopped=0,deliver;
+  const video={srcObject:null,videoWidth:640,videoHeight:480,async play(){},
+    requestVideoFrameCallback(){return 1},cancelVideoFrameCallback(){}};
+  const mediaDevices={getUserMedia:({audio})=>{
+    assert.equal(audio,false);
+    opened++;
+    const track={getSettings:()=>({deviceId:'cam'}),stop(){stopped++}};
+    return new Promise(resolve=>{deliver=()=>resolve({getTracks:()=>[track],getVideoTracks:()=>[track]});});
+  }};
+  const fake={navigator:{mediaDevices},document:{createElement:()=>video},
+    Worker:class{constructor(){worker=this}postMessage(){}terminate(){}}};
+  let sensor;
+  try{
+    for(const [k] of savedGlobals)Object.defineProperty(globalThis,k,{configurable:true,value:fake[k]});
+    sensor=new Camera(error=>assert.fail(error),{...options});
+    const first=sensor.start();
+    assert.equal(opened,1);
+    deliver();
+    await Promise.resolve();
+    assert(!sensor.running && video.srcObject);
+    worker.onmessage({data:{ready:true}});
+    await first;
+    assert(sensor.running && sensor.source===src);
+    const oldWorker=worker;
+    sensor.stop(true);
+    assert.equal(stopped,1);
+    const second=sensor.start();
+    deliver();
+    await second;
+    assert(sensor.running && worker===oldWorker);
+    sensor.stop();
+    assert.equal(stopped,2);
+    const cancelled=sensor.start();
+    worker.onmessage({data:{ready:true}});
+    sensor.stop();
+    deliver();
+    await cancelled;
+    assert.equal(stopped,3);
+    assert(!sensor.running && !video.srcObject);
+  }finally{
+    sensor?.stop();
+    for(const [k,desc] of savedGlobals){
+      if(desc)Object.defineProperty(globalThis,k,desc);
+      else delete globalThis[k];
+    }
+  }
+}
+console.log('OK: concurrent webcam and model startup, warm reuse, cancellation and late stream release');
