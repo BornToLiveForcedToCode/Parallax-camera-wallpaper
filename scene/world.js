@@ -191,7 +191,7 @@ function rocks(root,shapes) {
 
 
 import {createPlace} from './places.js';
-import {winterForest} from './taiga.js';
+import {winterForest} from './taiga.js?v=220';
 
 // In physical units the aperture is the monitor plane. A point on it always
 // projects to the same pixel for all eye locations. World units are half heights.
@@ -278,6 +278,10 @@ export async function makeWorld(canvas,initial='portal',antialias=true){
           disposeScene(active.scene);
           renderer.renderLists.dispose();
         }
+        // In the cubic forest every solid is behind the display plane,
+        // at least 2.45 units from the eye. Reserve depth precision for the
+        // trunks and snow layers. projectWindow keeps the same field of view.
+        cam.near=id==='boreal'?2:.03;
         active={id,scene,update};
       }catch(error){
         disposeScene(scene);
@@ -289,8 +293,7 @@ export async function makeWorld(canvas,initial='portal',antialias=true){
   }
   await select(initial);
   let w=0,h=0;
-  function render(time,eye,options) {
-    const W=canvas.clientWidth,H=canvas.clientHeight;
+  function render(time,eye,options,W=canvas.clientWidth,H=canvas.clientHeight) {
     if(!W||!H)return;
     const scale=Math.min(window.devicePixelRatio,Math.sqrt(options.quality*1e6/(W*H)));
     const px=Math.round(W*scale),py=Math.round(H*scale);
@@ -301,6 +304,15 @@ export async function makeWorld(canvas,initial='portal',antialias=true){
     active.update(time,aspect);
     renderer.render(active.scene,cam);
   }
+  // Copy only the neutral 3D scene. UI, desktop windows and the diagnostic
+  // video use other surfaces. Restore the live projection in this same tick.
+  render.backdrop=(time,eye,options)=>new Promise((resolve,reject)=>{
+    const W=window.screen.width,H=window.screen.height;
+    try{
+      render(0,{x:0,y:0,z:0},options,W,H);
+      canvas.toBlob(blob=>blob?resolve(blob):reject(Error('JPEG')),'image/jpeg',.96);
+    }finally{render(time,eye,options);}
+  });
   render.select=select;
   render.restore=()=>active?.id==='taiga'?select(active.id,true):Promise.resolve();
   return render;

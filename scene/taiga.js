@@ -1,3 +1,4 @@
+import {cubic} from './cubic.js?v=220';
 import * as T from './lib/three.module.min.js';
 import {SimplexNoise} from './lib/SimplexNoise.js';
 
@@ -371,89 +372,10 @@ function natural(scene,random,spruce,bough){
   snowfield(scene,ground,shadows);
 }
 
-function cubic(scene,random){
-  // Each tier and each snow cap is a solid, so the underside becomes visible
-  // when the viewer moves down. One draw call covers the whole valley.
-  const boxes=batch(scene,new T.BoxGeometry(),material(`
-    void main(){
-      vec3 n=normalize(N);
-      vec2 uv=vec2(P.x-P.z,P.y+P.z*abs(n.y));
-      float cells=hash(floor(uv*91.));
-      float tuft=hash(floor(uv*26.));
-      float light=dot(n,vec3(.37,.873,.2));
-      float relief=.745+.24*light;
-      vec3 col=vec3(.144,.167,.191);
-      if(detail.x<.5){
-        float fringe=1.-smoothstep(.02,.31,st.y);
-        if(abs(n.y)<.5 && cells<.26*fringe)discard;
-        col+=(cells-.36)*.109+tuft*.048;
-        col+=.18*step(.93,cells)*tuft;
-      }else if(detail.x<1.5){
-        col=vec3(.21,.222,.256)*(.64+.53*hash(floor(uv*vec2(45.,3.))));
-      }else{
-        col=vec3(.667,.717,.778)+(cells-.5)*.033+tuft*.038;
-        relief=.88+.118*light;
-      }
-      col*=detail.y*relief;
-      gl_FragColor=vec4(foggy(col),1.);
-    }`,true));
-  const simplex=new SimplexNoise({random});
-  function base(x,d){
-    return .4*Math.floor((-3.95+.78*simplex.noise(.126*x,.146*d)+.09*Math.abs(x))/.4);
-  }
-  const block=boxes.add;
-  for(let d=1;d<33;d++)for(let x=-4-d;x<=4+d;x++){
-    const y=base(x,d);
-    block(x,y-1.3,d,1,2.6,1,1,.68);
-    block(x,y+.045,d,1,.09,1,2,.67);
-  }
-  function pine(x,d,h,w,glow,count,yaw){
-    const y=base(Math.round(x),Math.round(d));
-    const thick=w*.112;
-    block(x,y+h*.48,d,thick,h*1.04,thick,1,glow,0,yaw);
-    block(x,y+h+.019,d,thick,.038,thick,2,glow,0,yaw);
-    for(let j=0;j<count;j++){
-      const p=j/(count-1);
-      const t=h*(.15+.77*p),span=w*(1.-.73*p)*(.91+.17*random());
-      const ht=h*.399/count;
-      const bright=glow*(.49+.55*p);
-      block(x,y+t-ht*.45,d,span,ht,span,0,bright,0,yaw);
-      block(x,y+t+ht*.05+.013,d,span+.01,.027,span+.01,2,bright,0,yaw);
-      if(j===0)continue;
-      const core=span*(.36+.2*random());
-      block(x,y+t-.39*h/count,d,core,.72*h/count,core,0,bright*.82,0,yaw);
-      if(d>15||p>.9)continue;
-      for(let k=0;k<3;k++){
-        const a=k*1.571+yaw,offset=span*.48,l=span*.22;
-        const xx=x+offset*Math.cos(a),dd=d+offset*Math.sin(a);
-        const low=y+t-ht*(.2+.4*random());
-        block(xx,low,dd,l,ht*.73,l,0,bright*.9,0,yaw);
-        block(xx,low+ht*.365+.012,dd,l,.028,l,2,bright*.88,0,yaw);
-      }
-    }
-  }
-  for(let j=0;j<11;j++){
-    const d=8.2+j*2.38;
-    for(let x=-3-d*.79;x<3+d*.79;x+=1.85+random()*.98){
-      if(d<13&&Math.abs(x)<3.3)continue;
-      const h=3.48+random()*3.44;
-      pine(x,d+random()*1.7,h,h*(.28+.12*random()),.75+.22*random(),7+Math.floor(4*random()),random()*.32-.16);
-    }
-  }
-  for(const args of [
-    [-1.63,4.2,6.22,2.85,.94,10,.095],[3.07,5.4,4.41,2.2,.87,9,-.099],
-    [-.15,8.25,5.28,2.17,.87,9,-.035],[2.78,9.8,5.64,2.2,.92,10,.13],
-    [.81,5.74,3.16,1.11,.9,7,-.09],[-3.34,9.12,5.8,2.3,.87,10,-.076],
-    [3.71,10.2,5.36,2.11,.94,9,-.24],[1.18,12.03,5.93,1.79,.92,10,.057],
-    [-.29,2.65,2.48,1.2,.79,6,.13],[2.16,2.75,3.39,1.77,.88,8,-.045]
-  ])pine(...args);
-  boxes.finish();
-}
-
 export function winterForest(scene,spruce,bough){
   const blocks=!spruce,random=seeded(blocks?382:619);
   sky(scene,blocks);
-  if(blocks)cubic(scene,random);
+  if(blocks)cubic(scene,random,weather);
   else natural(scene,random,spruce,bough);
   return snowfall(scene,random,blocks);
 }

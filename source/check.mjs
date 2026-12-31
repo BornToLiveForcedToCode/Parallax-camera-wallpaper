@@ -94,16 +94,67 @@ for(const textures of [[],[new Texture(),new Texture()]]){
   update(1.25);
   assert.equal(snow.material.uniforms.time.value,1.25);
   const forest=scene.children.filter(m=>m.isInstancedMesh);
-  assert(forest.length && forest.some(m=>m.count>100));
   for(const m of scene.children){
     assert(m.geometry.attributes.position.array.every(Number.isFinite));
     if(m.isInstancedMesh)assert(m.instanceMatrix.array.every(Number.isFinite));
   }
   const terrain=scene.children.find(m=>m.geometry.attributes.position.count>10000);
   if(textures.length){
+    assert(forest.some(m=>m.count>100));
     terrain.geometry.computeBoundingBox();
     const box=terrain.geometry.boundingBox;
     assert(box.max.z>=0 && box.min.z< -30 && box.min.y< -1.39 && box.max.y> -1.39);
+  }else{
+    // One static batch for all solid geometry, plus sky and snow. Keep the
+    // triangle and instance data budgets of the 2.18 forest at full detail.
+    assert.equal(scene.children.length,3);
+    const mesh=scene.children.find(m=>m.geometry.isInstancedBufferGeometry);
+    const g=mesh.geometry,{origin,extent,turn,surface}=g.attributes;
+    assert.equal(g.index.count,36);
+    assert(g.instanceCount<=8785);
+    assert.equal(mesh.material.transparent,false);
+    let bytes=mesh.material.uniforms.grain.value.image.data.byteLength;
+    const attributes=Object.values(g.attributes).filter(a=>a.isInstancedBufferAttribute);
+    for(const a of attributes){
+      assert.equal(a.count,g.instanceCount);
+      assert(a.array.every(Number.isFinite));
+      bytes+=a.array.byteLength;
+    }
+    assert(bytes<=8785*76);
+    assert(extent.array.every(d=>d>0));
+    // Original foreground tree: ten broad square tiers and ten snow caps,
+    // all centred on the trunk. Keep parallel trunk faces out of the same
+    // depth bin, including the upper collar on each distant tree.
+    const trunks=new Map(),tiers=[],caps=[];
+    const key=i=>origin.getX(i)+','+origin.getZ(i);
+    for(let i=0;i<g.instanceCount;i++){
+      const c=turn.getX(i),s=turn.getY(i);
+      assert(Math.abs(c*c+s*s-1)<.0001);
+      const kind=Math.round(2*surface.getX(i));
+      if(kind===1 && extent.getY(i)>3)trunks.set(key(i),extent.getX(i));
+      if(Math.abs(origin.getX(i)+1.63)>.0001||Math.abs(origin.getZ(i)+4.2)>.0001)continue;
+      assert(Math.abs(s-Math.sin(.095))<.0001);
+      assert.equal(extent.getX(i),extent.getZ(i));
+      if(kind===0 && Math.abs(extent.getY(i)-6.22*.399/10)<.0001)tiers.push(i);
+      if(kind===2 && Math.abs(extent.getY(i)-.027)<.0001)caps.push(i);
+    }
+    assert(trunks.size>100);
+    for(let i=0;i<g.instanceCount;i++){
+      if(surface.getX(i)!==0 || !trunks.has(key(i)))continue;
+      assert(extent.getX(i)-trunks.get(key(i))>.0059);
+    }
+    assert.equal(tiers.length,10);
+    assert.equal(caps.length,10);
+    assert(tiers.some(i=>extent.getX(i)>2.5));
+    for(const i of tiers){
+      const top=origin.getY(i)+extent.getY(i)*.5;
+      assert(caps.some(j=>Math.abs(origin.getY(j)-top-.013)<.0001 &&
+        Math.abs(extent.getX(j)-extent.getX(i)-.01)<.0001));
+    }
+    const versions=attributes.map(a=>a.version);
+    for(let i=0;i<165;i++)update(i/165);
+    assert.deepEqual(attributes.map(a=>a.version),versions);
+    console.log('OK: classic 3D tiers, snow caps and depth clearance, '+g.instanceCount+' static blocks, '+bytes+' bytes including grain');
   }
 }
 console.log('OK: both winter forests, snow clock, instance transforms, bank coverage');
@@ -112,34 +163,47 @@ import {Presence,CoveredInterval,centerAfterMs} from '../scene/presence.js';
 const economy=new Presence();
 assert.equal(economy.tick(0,true,false,true,true),null);
 assert.equal(economy.tick(1000,true,false,true,false),null);
-assert.equal(economy.tick(15999,true,false,true,false),null);
-assert.equal(economy.tick(16000,true,false,true,false),'stop');
-assert.equal(economy.tick(75999,true,false,false,false),null);
-assert.equal(economy.tick(76000,true,false,false,false),'start');
-assert.equal(economy.tick(78500,true,false,true,false),null);
-assert.equal(economy.tick(81500,true,false,true,false),'stop');
-assert.equal(economy.tick(81600,true,false,false,false,true),'start');
+assert.equal(economy.tick(10999,true,false,true,false),null);
+assert.equal(economy.tick(11000,true,false,true,false),'stop');
+assert.equal(economy.tick(70999,true,false,false,false),null);
+assert.equal(economy.tick(71000,true,false,false,false),'start');
+assert.equal(economy.tick(73500,true,false,true,false),null);
+assert.equal(economy.tick(76500,true,false,true,false),'stop');
+assert.equal(economy.tick(76600,true,false,false,false,true),'start');
 assert.equal(economy.tick(82000,true,false,true,true),null);
 assert.equal(economy.tick(83000,true,true,true,true),null);
 assert.equal(economy.tick(86000,true,true,true,false),null);
-assert.equal(economy.tick(97999,true,true,true,false),null);
-assert.equal(economy.tick(98000,true,true,true,false),'stop');
+assert.equal(economy.tick(92999,true,true,true,false),null);
+assert.equal(economy.tick(93000,true,true,true,false),'stop');
+assert.equal(economy.tick(153000,true,true,false,false),null);
 assert.equal(economy.tick(170000,true,true,false,false,true),null);
 assert.equal(economy.tick(171000,true,false,false,false),'start');
 economy.reset();
 assert.equal(economy.sleeping,false);
+// A glimpse of the desktop breaks the cover interval. Time behind windows
+// must not also accrue as time with no face in the camera.
+assert.equal(economy.tick(0,true,false,true,false),null);
+assert.equal(economy.tick(8000,true,true,true,false),null);
+assert.equal(economy.tick(17999,true,false,true,false),null);
+assert.equal(economy.tick(18000,true,true,true,false),null);
+assert.equal(economy.tick(27999,true,true,true,false,true),null);
+assert.equal(economy.tick(28000,true,true,true,false),'stop');
+assert.equal(economy.tick(328000,true,true,false,false,true),null);
+assert.equal(economy.tick(328010,true,false,false,false),'start');
+assert.equal(economy.tick(328020,true,false,false,false),null);
 console.log('OK: sleep, 60s check, probe limit, input wake, hidden desktop, return');
 
 import {Camera} from '../scene/tracker.js';
-import {modelMs} from '../scene/presence.js';
+import {idleMs,modelMs} from '../scene/presence.js';
 import {ProfileBridge} from '../scene/profile.js';
 import {landmarks} from '../scene/face.js';
 
 // Simulated clock: the camera LED must stop before the model's retention
 // interval begins. No camera or browser is needed for these tests.
-assert.equal(modelMs,120000);
+assert.equal(idleMs,10000);
+assert.equal(modelMs,60000);
 const clock=globalThis.performance, schedule=globalThis.setTimeout, cancel=globalThis.clearTimeout;
-let tick=15000,deadline,evict,ended=false,released=false;
+let tick=10000,deadline,evict,ended=false,released=false;
 try{
   globalThis.performance={now:()=>tick};
   globalThis.setTimeout=(fn,ms)=>{evict=fn;deadline=tick+ms;return 1;};
@@ -150,12 +214,18 @@ try{
   });
   camera.stop(true);
   assert(ended && !released);
-  assert.equal(deadline,135000);
-  tick+=63000;
+  assert.equal(deadline,70000);
+  tick+=57000;
   camera.stop(true,true);
-  assert.equal(deadline,135000);
+  assert.equal(deadline,70000);
   assert(camera.initialized);
   tick=deadline;evict();
+  assert(released && !camera.initialized && !camera.worker);
+  // A cold presence check with no face must not keep a new worker alive.
+  released=false;
+  camera.initialized=true;
+  camera.worker={terminate(){released=true;}};
+  camera.stop(true,true);
   assert(released && !camera.initialized && !camera.worker);
 }finally{
   globalThis.setTimeout=schedule;globalThis.clearTimeout=cancel;globalThis.performance=clock;
@@ -177,7 +247,7 @@ scan.locate=()=>({x:311,y:212,size:170,flip:1});
 assert(bridge.recover(scan,{},300).x<0);
 assert(!bridge.recover(scan,{},2100));
 assert(!landmarks(Array(478).fill({x:.5,y:.5,z:0}),640,480));
-console.log('OK: 15 s camera gate, two-minute eviction, profile depth, fallback and expiry');
+console.log('OK: 10 s camera gate, 60 s model retention, profile depth, fallback and expiry');
 
 
 import {NodBridge,patch} from '../scene/nod.js';
@@ -408,7 +478,7 @@ for(const hz of [30,60,165]){
       sensor.worker={postMessage(){},terminate(){}};
       sensor.initialized=true;
       sensor.stop(warm);now+=18000;
-      if(kind==='eviction'){now+=120000;sensor.release();}
+      if(kind==='eviction'){now+=modelMs;sensor.release();}
       if(!warm || kind==='eviction')assert(!sensor.worker);
     }
     assert.equal(h.status,'search');
@@ -590,8 +660,8 @@ for(const hz of [30,60,165])for(const reverse of [false,true])for(const depth of
 }
 console.log('OK: new head origin, exact hold, XYZ movement, physical distance, repeated cover, mirror and reset');
 
-// Immediate centering must be independent of the 15 s camera timer.
-for(const fromCenter of [false,true])for(const ms of [110,14999,17000,140000,299999,300000,400000]){
+// Immediate centering must be independent of the 10 s camera timer.
+for(const fromCenter of [false,true])for(const ms of [110,9999,10000,17000,69999,70000,140000,299999,300000,400000]){
   const interval=new CoveredInterval(),f=new EyeFilter();
   const prefs={...options,depth:30,idleView:1};
   const view={x:2,y:-1,z:12},neutral={x:0,y:0,z:10};
@@ -602,7 +672,7 @@ for(const fromCenter of [false,true])for(const ms of [110,14999,17000,140000,299
   }
   cover(0,true);
   if(fromCenter)assert.deepEqual(view,neutral);
-  if(ms>=15000){cover(15000,true);f.hold(true);}
+  if(ms>=idleMs){cover(idleMs,true);f.hold(true);}
   cover(ms,false);
   f.rebaseOnReturn();
   for(let i=0;i<60;i++)f.idle(view,1/60,prefs,50);

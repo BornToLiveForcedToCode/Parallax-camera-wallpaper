@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -11,7 +12,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Орбита")]
 [assembly: AssemblyProduct("Орбита")]
 [assembly: AssemblyDescription("Объёмные обои с отслеживанием головы")]
-[assembly: AssemblyVersion("2.16.0.0")]
+[assembly: AssemblyVersion("2.20.0.0")]
 
 namespace Orbita {
 internal static class LoginShortcut {
@@ -23,16 +24,23 @@ internal static class LoginShortcut {
             return Path.Combine(dir,"Orbita Wallpaper.lnk");
         }
     }
-    internal static bool Enabled() {
+    static bool ShortcutEnabled() {
         if(!File.Exists(FileName))return false;
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
         dynamic link=shell.CreateShortcut(FileName);
         return String.Equals((string)link.TargetPath,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase)
             && (string)link.Arguments==Argument;
     }
+    internal static bool Enabled() {
+        return ShortcutEnabled() || EarlyLogin.Enabled(Application.ExecutablePath);
+    }
     internal static void Set(bool enable) {
-        if(Enabled()==enable)return;
-        if(!enable){File.Delete(FileName);return;}
+        if(!enable){
+            EarlyLogin.Disable(Application.ExecutablePath);
+            if(ShortcutEnabled())File.Delete(FileName);
+            return;
+        }
+        if(Enabled() || EarlyLogin.TryEnable(Application.ExecutablePath))return;
         if(File.Exists(FileName))throw new IOException("Shortcut name in use");
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
         dynamic link=shell.CreateShortcut(FileName);
@@ -46,7 +54,9 @@ internal static class LoginShortcut {
 }
 internal sealed partial class Viewer : Form {
     const string Origin="https://orbita.localhost/";
-    const string Page=Origin+"index.html?v=216";
+    readonly string Page;
+    Task<CoreWebView2Environment> warmup;
+    Task<bool> loginProbe;
     string savedView;
     readonly Desktop desktop=new Desktop();
     WebView2 view=new WebView2();
@@ -62,6 +72,7 @@ internal sealed partial class Viewer : Form {
     string mode="mouse";
     int countdown, attempts;
     bool background,toolWindow;
+    bool frameBusy;
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     struct InputTime { public uint size, time; }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -78,6 +89,9 @@ internal sealed partial class Viewer : Form {
 
     readonly bool distanceSetup;
     internal Viewer(System.Threading.EventWaitHandle instance,bool startPinned,bool calibrate=false) {
+        Page=Origin+"index.html?v=220"+(startPinned?"&desktop=1":"");
+        warmup=OpenEnvironment();
+        loginProbe=Task.Run(()=>LoginShortcut.Enabled());
         distanceSetup=calibrate;
         wake=instance;
         Text="Орбита";
@@ -96,7 +110,8 @@ internal sealed partial class Viewer : Form {
         background=startPinned;
         if(background){
             toolWindow=true;
-            Location=new Point(SystemInformation.VirtualScreen.Left-width-64,area.Top);
+            var screen=Screen.PrimaryScreen.Bounds;
+            Bounds=new Rectangle(SystemInformation.VirtualScreen.Left-screen.Width-64,screen.Top,screen.Width,screen.Height);
         }
         view.Dock=DockStyle.Fill;
         view.DefaultBackgroundColor=BackColor;
@@ -136,13 +151,28 @@ internal sealed partial class Viewer : Form {
         base.OnLoad(e);
         if(toolWindow)Desktop.Taskbar(Handle,false);
     }
-    void StartupSetting(bool? enable=null){
+    async void StartupSetting(bool? enable=null,bool launch=false){
         try{
-            if(enable.HasValue)LoginShortcut.Set(enable.Value);
-            Post(LoginShortcut.Enabled()?"login-on":"login-off");
+            var owner=view;
+            var check=loginProbe;
+            loginProbe=null;
+            if(check==null || enable.HasValue)check=Task.Run(delegate{
+                if(enable.HasValue)LoginShortcut.Set(enable.Value);
+                return LoginShortcut.Enabled();
+            });
+            bool enabled=await check;
+            if(closing||owner!=view)return;
+            Post(enabled?"login-on":"login-off");
+            if(launch && enabled && desktop.Active)Post("login-start");
         }catch(Exception){
             Post("login-error");
         }
+    }
+    static async Task<CoreWebView2Environment> OpenEnvironment(){
+        var local=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Orbita","Profile");
+        var settings=new CoreWebView2EnvironmentOptions();
+        settings.AdditionalBrowserArguments="--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding";
+        return await CoreWebView2Environment.CreateAsync(null,local,settings);
     }
     async void Init(object sender,EventArgs e) {
         var owner=view;
@@ -150,10 +180,9 @@ internal sealed partial class Viewer : Form {
         try{
             var root=Path.Combine(Application.StartupPath,"scene");
             if(!File.Exists(Path.Combine(root,"index.html")))throw new FileNotFoundException("Не найдена папка scene рядом с Orbita.exe.");
-            var local=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Orbita","Profile");
-            var settings=new CoreWebView2EnvironmentOptions();
-            settings.AdditionalBrowserArguments="--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding";
-            var env=await CoreWebView2Environment.CreateAsync(null,local,settings);
+            var pending=warmup??OpenEnvironment();
+            warmup=null;
+            var env=await pending;
             if(closing || owner!=view)return;
             await view.EnsureCoreWebView2Async(env);
             if(closing || owner!=view)return;
@@ -267,7 +296,29 @@ internal sealed partial class Viewer : Form {
         MessageBox.Show(this,error,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);
         Close();
     }
+    async void BackgroundSetting(string cmd){
+        if(frameBusy)return;
+        frameBusy=true;
+        try{
+            bool active=await Task.Run(delegate {
+                if(cmd=="backdrop-restore")LoginFrame.Restore();
+                else if(cmd!="backdrop-query"){
+                    int split=cmd.IndexOf(' ');
+                    if(split<0 || cmd.Length>16000100)throw new InvalidDataException();
+                    return LoginFrame.Apply(Convert.FromBase64String(cmd.Substring(split+1)),cmd.StartsWith("backdrop-enable ",StringComparison.Ordinal));
+                }
+                return LoginFrame.Active();
+            });
+            Post(active?"backdrop-on":"backdrop-off");
+        }catch(Exception){Post("backdrop-error");}
+        finally{frameBusy=false;}
+    }
     void Command(string cmd) {
+        if(cmd=="backdrop-query" || cmd=="backdrop-restore" ||
+           cmd.StartsWith("backdrop-enable ",StringComparison.Ordinal) ||
+           cmd.StartsWith("backdrop-update ",StringComparison.Ordinal)){
+            BackgroundSetting(cmd);return;
+        }
         if(cmd.StartsWith("view ",StringComparison.Ordinal)){
             var a=cmd.Split(' ');
             var xyz=new double[3];
@@ -294,19 +345,21 @@ internal sealed partial class Viewer : Form {
             break;
           case "ready":
             ready=true;ackBy=DateTime.MinValue;
-            StartupSetting();
+            if(!background)StartupSetting();
+            BackgroundSetting("backdrop-query");
             if(distanceSetup)Post("calibrate-distance");
             if(rebuilding){
                 rebuilding=false;
                 if(desktop.Active)Post("desktop");
                 else if(full)Post("full");
+                else Post("preview");
                 if(suspended||locked)Post("suspend");
                 else if(covered||WindowState==FormWindowState.Minimized)Post("hide");
                 if(mode=="camera")Post("restore-camera");
                 else if(mode=="off")Post("camera-off");
                 else if(mode=="demo")Post("demo");
             }
-            if(background){attempts=32;Pin();}
+            if(background){attempts=120;Pin();}
             break;
           case "reload":broken=true;break;
           case "awake":ackBy=DateTime.MinValue;break;
@@ -372,13 +425,13 @@ internal sealed partial class Viewer : Form {
         }
         attempts=0;
         Post("desktop");
-        covered=false;
-        Post("show");
+        covered=desktop.Covered();
+        Post(covered?"hide":"show");
         RefreshTray();
         icon.Visible=true;
         if(background){
             background=false;
-            Post("login-start");
+            StartupSetting(null,true);
             return;
         }
         icon.ShowBalloonTip(5000,"Орбита","Чтобы вернуться в окно, дважды нажмите значок «Орбиты» рядом с часами.",ToolTipIcon.Info);
@@ -396,7 +449,7 @@ internal sealed partial class Viewer : Form {
             Post("preview");
             Desktop.Corners(Handle,!maximized);
         }
-        if(waiting)Bounds=normal;
+        if(waiting){Bounds=normal;Post("preview");StartupSetting();}
         if(toolWindow){Desktop.Taskbar(Handle,true);toolWindow=false;}
         if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
         if(!SystemInformation.VirtualScreen.IntersectsWith(Bounds))Bounds=Screen.PrimaryScreen.WorkingArea;
@@ -412,7 +465,7 @@ internal sealed partial class Viewer : Form {
         if(ackBy!=DateTime.MinValue && now>ackBy)broken=true;
         if(broken){if(now>=nextRepair)Rebuild();return;}
         if(desktop.Active){
-            bool hidden=desktop.Covered();
+            bool hidden=desktop.PollCover();
             if(hidden!=covered){
                 covered=hidden;
                 Post(covered?"hide":"show");

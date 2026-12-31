@@ -1,8 +1,8 @@
-import {makeWorld} from './world.js';
-import {Camera,clamp,EyeFilter} from './tracker.js?v=216';
+import {makeWorld} from './world.js?v=220';
+import {Camera,clamp,EyeFilter} from './tracker.js?v=218';
 
 import {Pacer} from './pacer.js';
-import {Presence,CoveredInterval} from './presence.js?v=213';
+import {Presence,CoveredInterval} from './presence.js?v=218';
 import {inspector} from './debug.js';
 import {setupDistance} from './range-ui.js';
 const presence=new Presence();
@@ -11,7 +11,7 @@ const $=id=>document.getElementById(id);
 const bridge=window.chrome?.webview;
 const send=msg=>bridge?.postMessage(msg);
 const canvas=$('space');
-let mode='mouse', desktop=false, full=false, minimized=false;
+let mode='mouse', desktop=window.location?.search.includes('desktop=1')??false, full=false, minimized=false;
 const restored=window.orbitaView;
 let waitingForMouse=!!restored,parked=false,poseGeneration=0;
 let mouse={x:0,y:0,z:0}, eye=restored??{x:0,y:0,z:0}, clock=0, last=0, toastTimer=0;
@@ -44,8 +44,8 @@ for (const [key,defaultValue] of Object.entries(defaults)) {
     options[key]=check?field.checked:Number(field.value);
     if(key==='returnView'){
       $('returnHint').textContent=options.returnView===1
-        ?'Как только развёрнутое окно закрывает обои, сцена возвращается в центр.'
-        :'Ракурс сохраняется, пока окно закрывает обои. Через 5 минут сцена вернётся в центр.';
+        ?'Как только окна полностью закрывают обои, сцена возвращается в центр.'
+        :'Ракурс сохраняется, пока обои полностью закрыты. Через 5 минут сцена вернётся в центр.';
       send(options.returnView===1?'return:center':'return:last');
     }
     if(key==='depth') {
@@ -59,7 +59,10 @@ for (const [key,defaultValue] of Object.entries(defaults)) {
     refresh();localStorage.setItem(pref,String(options[key]));
     if(key==='returnView' && minimized)checkCovered(performance.now(),true);
   };
-  field.onchange=()=>{if(field.type==='number')field.value=options[key]};
+  field.onchange=()=>{
+    if(field.type==='number')field.value=options[key];
+    if(['diagonal','distance','quality'].includes(key)){frameGeneration++;scheduleBackdrop();}
+  };
 }
 function toast(text,ms=3400){
   clearTimeout(toastTimer);
@@ -178,6 +181,54 @@ $('center').onclick=calibrate;
 $('meter').onclick=$('settings').onclick=()=>$('options').showModal();
 $('done').onclick=()=>$('options').close();
 const login=$('login'), loginCamera=$('loginCamera'), hint=$('loginHint');
+const backdrop=$('backdrop'),backdropNote=$('backdropNote');
+const backdropHelp=backdropNote.textContent;
+let autoBackdrop=false,snapshotBusy=false,snapshotTimer,queued=false,frameGeneration=0;
+function scheduleBackdrop(){
+  if(!autoBackdrop)return;
+  clearTimeout(snapshotTimer);
+  snapshotTimer=setTimeout(()=>writeBackdrop(false),650);
+}
+async function writeBackdrop(enable){
+  if(snapshotBusy){queued=true;return;}
+  if(!enable&&!autoBackdrop)return;
+  const generation=frameGeneration;
+  snapshotBusy=backdrop.disabled=true;
+  try{
+    const image=await render.backdrop(clock,eye,options);
+    const uri=await new Promise((ok,fail)=>{
+      const reader=new FileReader();
+      reader.onload=()=>ok(reader.result);
+      reader.onerror=fail;
+      reader.readAsDataURL(image);
+    });
+    if(generation!==frameGeneration){
+      snapshotBusy=false;queued=false;
+      return writeBackdrop(enable);
+    }
+    send((enable?'backdrop-enable ':'backdrop-update ')+uri.split(',')[1]);
+  }catch{backdropResult('backdrop-error');}
+}
+function backdropResult(msg){
+  const error=msg==='backdrop-error';
+  if(!error)autoBackdrop=msg==='backdrop-on';
+  // Refresh the previous version's saved Windows frame once, only if the
+  // user already opted in and still has the cubic forest selected.
+  if(autoBackdrop && !error && current==='boreal'){
+    if(snapshotBusy)localStorage.setItem('v2.borealFrame','220');
+    else if(localStorage.getItem('v2.borealFrame')!=='220')scheduleBackdrop();
+  }
+  backdrop.checked=autoBackdrop;
+  backdrop.disabled=snapshotBusy=false;
+  backdropNote.textContent=error?'Не удалось изменить фон Windows. Проверьте доступ к персонализации.':backdropHelp;
+  backdropNote.classList.toggle('warn',error);
+  if(queued){queued=false;scheduleBackdrop();}
+}
+backdrop.onchange=()=>{
+  clearTimeout(snapshotTimer);
+  if(backdrop.checked)writeBackdrop(true);
+  else{snapshotBusy=backdrop.disabled=true;send('backdrop-restore');}
+};
 const defaultHint=hint.textContent, cameraPref='v2.3.loginCamera';
 let lastLogin=false;
 login.onchange=()=>{
@@ -318,6 +369,7 @@ bridge?.addEventListener('message',e=>{
     return;
   }
   switch(msg) {
+    case 'backdrop-on':case 'backdrop-off':case 'backdrop-error':backdropResult(msg);break;
     case 'return-last':case 'return-center':
       $('returnView').value=msg==='return-center'?'1':'0';
       $('returnView').oninput();
@@ -329,7 +381,7 @@ bridge?.addEventListener('message',e=>{
       login.checked=lastLogin;
       login.disabled=false;
       loginCamera.disabled=true;
-      hint.textContent='Не удалось проверить или изменить ярлык Orbita Wallpaper в папке автозагрузки. Проверьте её через Win + R → shell:startup.';
+      hint.textContent='Не удалось проверить или изменить автозапуск. Проверьте планировщик заданий и папку shell:startup.';
       hint.classList.add('warn');break;
     case 'login-start':
       if(desktop && loginCamera.checked && !loginCamera.disabled)changeMode('camera');
@@ -368,6 +420,7 @@ async function switchScene(){
     if(await render.select(requested)){
       current=requested;previous='';
       localStorage.setItem('v2.scene',current);
+      frameGeneration++;scheduleBackdrop();
       if(full)toast(list.selectedOptions[0].textContent,1100);
     }
   }catch(e){
@@ -430,6 +483,7 @@ function animate(now){
 }
 async function start(){
   try {
+    if(desktop)layout();
     list.disabled=true;
     render=await makeWorld(canvas,current,!options.adaptive);
     draw();

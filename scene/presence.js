@@ -1,4 +1,4 @@
-export const idleMs=15000, modelMs=120000;
+export const idleMs=10000, modelMs=60000;
 export const centerAfterMs=5*60*1000;
 
 // A single uninterrupted period behind another window. Repeated "hide"
@@ -30,11 +30,13 @@ export class Presence {
     }
     if(hidden){
       this.hiddenAt??=now;
+      this.since=null;
       if(!this.sleeping && now-this.hiddenAt>=idleMs)return this.sleep(now);
       return null;
     }
     const revealed=this.hiddenAt!==null;
     this.hiddenAt=null;
+    if(revealed)this.probe=false;
     if(this.sleeping){
       if(!input && !revealed && now<this.next)return null;
       this.sleeping=false;

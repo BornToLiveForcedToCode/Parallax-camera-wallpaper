@@ -1,4 +1,4 @@
-import {modelMs} from './presence.js';
+import {modelMs} from './presence.js?v=218';
 import {sourceKey,measureReference,activeGain} from './distance.js';
 // All positions sent to the renderer are physical displacements in centimetres.
 export const clamp=(x,a=-1,b=1)=>Math.max(a,Math.min(x,b));
@@ -363,12 +363,12 @@ export class Camera {
     this.running=false;this.busy=false;
     this.pending?.frame.close();this.pending=null;
     clearTimeout(this.evict);
-    if(warm && this.initialized){
+    // An empty automatic check must not refresh an expired retention period.
+    if(warm && this.initialized && (!emptyProbe || this.keepUntil>performance.now())){
       this.worker.onmessage=e=>e.data.frame?.close();
       this.worker.postMessage({reset:true});
       this.worker.onerror=()=>this.release();
-      // A missed automatic check must not extend the original retention period.
-      if(!emptyProbe || !this.keepUntil)this.keepUntil=performance.now()+modelMs;
+      if(!emptyProbe)this.keepUntil=performance.now()+modelMs;
       this.evict=setTimeout(()=>this.release(),Math.max(0,this.keepUntil-performance.now()));
     }else this.release();
     clearTimeout(this.timeout);
