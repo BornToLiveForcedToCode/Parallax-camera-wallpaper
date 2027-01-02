@@ -1,4 +1,4 @@
-import {makeWorld} from './world.js?v=220';
+import {makeWorld} from './world.js?v=222';
 import {Camera,clamp,EyeFilter} from './tracker.js?v=218';
 
 import {Pacer} from './pacer.js';
@@ -11,11 +11,13 @@ const $=id=>document.getElementById(id);
 const bridge=window.chrome?.webview;
 const send=msg=>bridge?.postMessage(msg);
 const canvas=$('space');
+let editing=false,editor;
 let mode='mouse', desktop=window.location?.search.includes('desktop=1')??false, full=false, minimized=false;
 const restored=window.orbitaView;
 let waitingForMouse=!!restored,parked=false,poseGeneration=0;
 let mouse={x:0,y:0,z:0}, eye=restored??{x:0,y:0,z:0}, clock=0, last=0, toastTimer=0;
-const defaults={depth:100,motion:true,reverse:false,eco:true,idleView:0,returnView:0,adaptive:true,smooth:1,stability:1,fps:165,quality:2.304,diagonal:16,distance:60,ipd:63};
+const defaults={depth:100,motion:true,reverse:false,eco:true,idleView:0,returnView:0,adaptive:true,smooth:1,stability:1,fps:165,quality:2.304,diagonal:16,distance:60,ipd:63,
+  fun:false,funVolume:30};
 const eyeFilter=new EyeFilter();
 // Independent of the detector's neutral pose and the next animation tick.
 const presented={...eye};
@@ -42,6 +44,11 @@ for (const [key,defaultValue] of Object.entries(defaults)) {
   }
   const refresh=()=>{
     options[key]=check?field.checked:Number(field.value);
+    if(key==='fun')$('funControls').hidden=!options.fun;
+    if(key==='funVolume'){
+      $('funLevel').textContent=options.funVolume+' %';
+      field.style.setProperty('--progress',options.funVolume+'%');
+    }
     if(key==='returnView'){
       $('returnHint').textContent=options.returnView===1
         ?'Как только окна полностью закрывают обои, сцена возвращается в центр.'
@@ -178,18 +185,23 @@ for(const button of document.querySelectorAll('[data-mode]')){
 $('allow').onclick=()=>{$('privacy').close();changeMode('camera');};
 $('cancel').onclick=()=>$('privacy').close();
 $('center').onclick=calibrate;
-$('meter').onclick=$('settings').onclick=()=>$('options').showModal();
+$('meter').onclick=$('settings').onclick=()=>{
+  $('options').showModal();
+  if(options.fun)send('fx-outputs');
+};
+$('fun').onchange=()=>{if(options.fun)send('fx-outputs');};
 $('done').onclick=()=>$('options').close();
 const login=$('login'), loginCamera=$('loginCamera'), hint=$('loginHint');
 const backdrop=$('backdrop'),backdropNote=$('backdropNote');
 const backdropHelp=backdropNote.textContent;
 let autoBackdrop=false,snapshotBusy=false,snapshotTimer,queued=false,frameGeneration=0;
 function scheduleBackdrop(){
-  if(!autoBackdrop)return;
+  if(!autoBackdrop||editing)return;
   clearTimeout(snapshotTimer);
   snapshotTimer=setTimeout(()=>writeBackdrop(false),650);
 }
 async function writeBackdrop(enable){
+  if(editing)return;
   if(snapshotBusy){queued=true;return;}
   if(!enable&&!autoBackdrop)return;
   const generation=frameGeneration;
@@ -219,7 +231,8 @@ function backdropResult(msg){
     else if(localStorage.getItem('v2.borealFrame')!=='220')scheduleBackdrop();
   }
   backdrop.checked=autoBackdrop;
-  backdrop.disabled=snapshotBusy=false;
+  snapshotBusy=false;
+  backdrop.disabled=editing;
   backdropNote.textContent=error?'Не удалось изменить фон Windows. Проверьте доступ к персонализации.':backdropHelp;
   backdropNote.classList.toggle('warn',error);
   if(queued){queued=false;scheduleBackdrop();}
@@ -261,16 +274,71 @@ $('allowLogin').onclick=()=>{
 for(const id of ['minimize','maximize','exit']) $(id).onclick=()=>send(id);
 $('title').onmousedown=e=>{if(e.button===0)send('drag');};
 $('title').ondblclick=()=>send('maximize');
+// Only an explicit button click can play the effect. Login, restore and
+// desktop reattachment bypass this path. Keep the GIF visible before Windows
+// places the WebView behind any windows covering the desktop.
+const blast=$('blast'),sound=$('blastSound'),pic=$('blastImage');
+let soundOutput=localStorage.getItem('v2.funOutput')||'';
+function outputList(names){
+  const list=$('funOutput');
+  list.replaceChildren(new Option('По умолчанию в Windows',''));
+  for(const name of new Set(names.filter(Boolean)))list.add(new Option(name,name));
+  if(soundOutput&&!names.includes(soundOutput))list.add(new Option(soundOutput+' (отключено)',soundOutput));
+  list.value=soundOutput;
+  $('funDevice').hidden=false;
+}
+$('funOutput').onchange=()=>{
+  soundOutput=$('funOutput').value;
+  localStorage.setItem('v2.funOutput',soundOutput);
+  $('funError').hidden=true;
+};
+function soundError(){
+  $('funError').hidden=false;
+  if(!$('options').open)toast($('funError').textContent,5000);
+}
+let blastTimer=0,blastSequence=0;
+function stopBlast(){
+  clearTimeout(blastTimer);
+  blastTimer=0;
+  if(blast.open)send('fx-stop');
+  if(!sound.paused)sound.pause();
+  if(blast.open)blast.close();
+  pic.removeAttribute('src');
+}
+function playBlast(apply){
+  if(blast.open)return;
+  $('funError').hidden=true;
+  // The Windows app uses one native playback path for preview and apply.
+  // Keep the animation independent of audio device startup or failure.
+  pic.src='explode.gif?play='+(++blastSequence);
+  blast.showModal();
+  blastTimer=setTimeout(()=>{
+    blastTimer=0;
+    blast.close();
+    pic.removeAttribute('src');
+    if(apply)send('apply');
+  },1700);
+  if(!options.funVolume)return;
+  if(bridge)send('fx-play '+options.funVolume+' '+soundOutput);
+  else{
+    sound.volume=options.funVolume/100;
+    sound.currentTime=0;
+    sound.play().catch(e=>{if(e.name!=='AbortError')soundError();});
+  }
+}
+blast.oncancel=e=>{e.preventDefault();stopBlast();};
+$('tryFun').onclick=()=>playBlast(false);
 $('apply').onclick=()=>{
-  if(bridge)send('apply');
-  else toast('Чтобы установить обои, запустите Orbita.exe.');
+  if(!bridge){toast('Чтобы установить обои, запустите Orbita.exe.');return;}
+  if(options.fun)playBlast(true);
+  else send('apply');
 };
 function layout(){
   document.body.classList.toggle('clean',desktop||full);
   document.body.classList.toggle('pinned',desktop);
 }
 function fullscreen(){
-  if(desktop||document.querySelector('dialog[open]'))return;
+  if(desktop||document.querySelector('dialog[open]')||(editing&&!full&&!document.body.classList.contains('live')))return;
   if(bridge)send('fullscreen');
   else if(document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen();
@@ -279,6 +347,10 @@ $('full').onclick=fullscreen;
 document.onfullscreenchange=()=>{full=!!document.fullscreenElement;layout();};
 document.onkeydown=e=>{
   if(e.repeat||desktop||document.querySelector('dialog[open]'))return;
+  if(editing && !full && e.key!=='F11'){
+    editor?.keydown(e);
+    return;
+  }
   if(e.key==='F3'){e.preventDefault();debug.toggle();return;}
   if(e.key==='F11'||(e.key==='Escape'&&full)){e.preventDefault();fullscreen();}
   if(e.code==='KeyC')calibrate();
@@ -288,7 +360,7 @@ document.onkeydown=e=>{
   }
 };
 canvas.onmousemove=e=>{
-  if(!desktop&&mode==='mouse'){
+  if(!desktop&&mode==='mouse'&&(!editing||document.body.classList.contains('live'))){
     if(waitingForMouse && !e.movementX && !e.movementY)return;
     waitingForMouse=false;
     mouse.x=clamp(2*e.offsetX/canvas.clientWidth-1);
@@ -344,6 +416,7 @@ function visibility(hidden){
 }
 function power(sleep,hidden){
   if(sleep){
+    stopBlast();
     if(mode==='camera')parked=true;
     suspended=true;visibility(true);
     camera.stop();presence.reset();debug.toggle(false);
@@ -368,7 +441,11 @@ bridge?.addEventListener('message',e=>{
     }
     return;
   }
+  if(typeof msg==='string'&&msg.startsWith('fx-outputs ')){
+    outputList(msg.slice('fx-outputs '.length).split('\n'));return;
+  }
   switch(msg) {
+    case 'fx-error':soundError();break;
     case 'backdrop-on':case 'backdrop-off':case 'backdrop-error':backdropResult(msg);break;
     case 'return-last':case 'return-center':
       $('returnView').value=msg==='return-center'?'1':'0';
@@ -391,12 +468,13 @@ bridge?.addEventListener('message',e=>{
     case 'full': full=true;layout();toast('Esc — вернуться в окно',2000);break;
     case 'center': calibrate();break;
     case 'activity':checkPresence(true);break;
+    case 'editor':$('edit').click();break;
     case 'mouse': case 'demo':changeMode(msg);break;
     case 'camera-off':changeMode('off');break;
     case 'camera-on':if(mode==='off')changeMode('camera');break;
     case 'prev':stepScene(-1);break;
     case 'next':stepScene(1);break;
-    case 'debug':debug.toggle();break;
+    case 'debug':if(!editing)debug.toggle();break;
     case 'hide':visibility(true);break;
     case 'show':visibility(false);break;
     case 'suspend':power(true,true);break;
@@ -410,11 +488,59 @@ window.addEventListener('pagehide',()=>{clearInterval(presenceTimer);cancelAnima
 let render,previous='',frames=0,second=0,trackingBase=null;
 const pacer=new Pacer();
 const list=$('scene');
+function addStudio(){
+  if(!list.querySelector('option[value="studio"]'))list.add(new Option('Моя сцена','studio'));
+}
+if(localStorage.getItem('v2.studio')==='saved')addStudio();
 list.value=localStorage.getItem('v2.scene')||'taiga';
 if(!list.value)list.value='taiga';
 let current=list.value;
+function editorMode(on){
+  editing=on;
+  document.body.classList.toggle('editing',on);
+  if(!on)document.body.classList.remove('live');
+  $('apply').disabled=$('edit').disabled=list.disabled=on;
+  backdrop.disabled=on||snapshotBusy;
+  previous='';
+  mouse={x:0,y:0,z:0};
+}
+async function finishEdit(save){
+  if(!save)await render.select(current,true);
+  else{
+    addStudio();
+    current=list.value='studio';
+    localStorage.setItem('v2.studio','saved');
+    localStorage.setItem('v2.scene',current);
+  }
+  editorMode(false);
+  frameGeneration++;
+  scheduleBackdrop();
+  if(save)toast('«Моя сцена» сохранена',1600);
+}
+$('edit').onclick=async()=>{
+  if(!render||desktop||full||editing)return;
+  debug.toggle(false);
+  clearTimeout(snapshotTimer);
+  frameGeneration++;
+  editing=true;
+  $('edit').disabled=$('apply').disabled=list.disabled=true;
+  $('loading').hidden=false;
+  try{
+    const [{createEditor},{example,projectStore}]=await Promise.all([import('./editor.js?v=222'),import('./studio.js?v=222')]);
+    editor??=createEditor({invalidate:()=>{previous='';},toast,finish:finishEdit,options});
+    const draft=await projectStore()??example();
+    await render.select('studio',true,draft);
+    editorMode(true);
+    editor.open(render.studio());
+  }catch(error){
+    console.error(error);
+    editorMode(false);
+    if(render.studio()&&current!=='studio')await render.select(current);
+    toast('Не удалось открыть редактор. Проверьте файлы приложения и доступ к локальному хранилищу.');
+  }finally{$('loading').hidden=true;}
+};
 async function switchScene(){
-  if(!render)return;
+  if(!render||editing)return;
   const requested=list.value;
   try{
     if(await render.select(requested)){
@@ -430,6 +556,7 @@ async function switchScene(){
   }
 }
 function stepScene(n){
+  if(editing||!render)return;
   list.selectedIndex=(list.selectedIndex+n+list.length)%list.length;
   switchScene();
 }
@@ -473,7 +600,7 @@ function animate(now){
   }else if(!waitingForMouse){
     eyeFilter.step(eye,goal,dt,mode,tracking,options,camera.head.frontal,camera.head.base?.cm);
   }
-  if(!options.motion){
+  if(!options.motion||render.studio?.()?.still()){
     const signature=[canvas.clientWidth,canvas.clientHeight,window.devicePixelRatio,options.diagonal,options.distance,options.quality,
       eye.x.toFixed(3),eye.y.toFixed(3),eye.z.toFixed(3)].join('/');
     if(previous===signature)return;
@@ -485,11 +612,19 @@ async function start(){
   try {
     if(desktop)layout();
     list.disabled=true;
-    render=await makeWorld(canvas,current,!options.adaptive);
+    try{
+      render=await makeWorld(canvas,current,!options.adaptive);
+    }catch(error){
+      if(current!=='studio')throw error;
+      console.warn(error);
+      current=list.value='taiga';
+      render=await makeWorld(canvas,current,!options.adaptive);
+      toast('Не удалось прочитать сохранённую сцену. Открыта «Зимняя тайга».');
+    }
     draw();
     list.disabled=false;
     $('loading').hidden=true;
-    $('apply').disabled=false;
+    $('apply').disabled=$('edit').disabled=false;
     status();
     send('ready');
     last=second=performance.now();

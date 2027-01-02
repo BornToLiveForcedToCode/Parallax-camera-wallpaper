@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1080" viewBox="0 0 480 540">
+  <defs>
+    <linearGradient id="silk" x2=".92" y2=".55">
+      <stop stop-color="#ffae56"/><stop offset=".22" stop-color="#ee5742"/>
+      <stop offset=".53" stop-color="#be2943"/><stop offset="1" stop-color="#551339"/>
+    </linearGradient>
+    <linearGradient id="wood" x2="0" y2="1">
+      <stop stop-color="#542443"/><stop offset=".6" stop-color="#21152f"/><stop offset="1" stop-color="#10132f"/>
+    </linearGradient>
+    <linearGradient id="ripple"><stop stop-color="#ffd0a2" stop-opacity="0"/><stop offset=".47" stop-color="#ffded0"/><stop offset="1" stop-color="#ffced3" stop-opacity="0"/></linearGradient>
+    <g id="sail">
+      <path d="M8 249Q23 222 25 190Q38 165 33 136Q43 105 36 78Q44 46 33 13L120 0Q144 19 151 51Q176 78 169 110Q188 145 170 171Q178 201 160 231Q152 266 132 285Z" fill="url(#silk)"/>
+      <path fill="#ffb355" opacity=".4" d="M33 13Q83 31 120 0L75 16ZM36 78Q85 80 151 51Q87 76 36 78M33 136Q94 150 169 110Q76 143 33 136M25 190Q107 216 170 171Q104 203 25 190M8 249Q88 247 160 231Q79 260 8 249"/>
+      <path fill="#390f37" opacity=".35" d="M120 0Q157 82 127 186L140 183Q145 244 132 285L160 231Q178 201 170 171Q188 145 169 110Q176 78 151 51Q144 19 120 0"/>
+      <path stroke="#32142d" stroke-width="2.8" fill="none" d="M27 14L124 0M29 79Q90 75 156 49M25 136Q93 145 175 107M20 189Q95 209 178 168M9 245Q94 260 165 229M2 248L140 288"/>
+      <path stroke="#ffe196" stroke-width="1.4" fill="none" opacity=".75" d="M34 15Q44 46 36 76M37 80Q43 104 33 134M33 138Q39 161 25 188M25 192Q23 221 8 245"/>
+    </g>
+    <g id="boat">
+      <path fill="none" stroke="#321731" stroke-width="1.6" d="M22 349L200 11L392 353M103 355L108 132L290 354M290 363L340 88L427 334M315 365L198 51L167 356M211 19L339 111M3 332L107 140"/>
+      <path fill="#27203b" d="M192 352L198 8L201 7L203 354ZM334 346L337 84H340L344 353ZM105 356L106 126L109 125L112 358Z"/>
+      <use href="#sail" transform="translate(75 151) scale(.56 .58)"/>
+      <use href="#sail" transform="translate(298 103) scale(.72 .74)"/>
+      <use href="#sail" transform="translate(146 28) rotate(3 50 0)"/>
+      <path fill="#3c1734" opacity=".7" d="M198 36L201 35L194 290L187 289ZM336 108L339 107L338 297L333 296Z"/>
+      <path fill="#c03044" d="M199 10Q139 24 115 11Q148 18 199 4M339 86Q317 80 285 92Q320 87 339 94M108 129L57 124L108 136Z"/>
+      <path fill="none" stroke="#26162f" stroke-width="1.4" d="M93 266L135 358M151 275L202 359M268 317L259 359M312 286L375 343M392 310L402 343"/>
+      <path fill="#211330" d="M234 359V331H263V310H391V352H419V363Z"/>
+      <path fill="#e9814d" d="M266 316H386V326H266Z"/>
+      <path stroke="#37152f" stroke-width="5" d="M278 314V329M294 314V329M319 313V331M339 312V331M355 313V331M377 311V333"/>
+      <path fill="#23132d" d="M244 307Q266 313 274 296L372 293Q386 307 405 301L392 312L261 316Z"/>
+      <path fill="#f08d5a" d="M248 308Q266 311 274 296L373 293L276 299Q266 313 248 308"/>
+      <path fill="url(#wood)" d="M8 328Q187 385 451 317L447 330L421 340L394 386Q242 401 80 388Z"/>
+      <path stroke="#fb9e69" stroke-width="3" fill="none" d="M16 333Q184 384 446 321"/>
+      <path stroke="#9b4756" stroke-width="3" fill="none" d="M53 361Q202 395 411 353"/>
+      <path stroke="#201932" stroke-width="4" fill="none" d="M39 341L31 318M64 347L60 326M94 351V332M126 356V336M157 360V339M191 359V340M222 358V338M250 355V335M26 319Q123 350 256 335M398 337V318L454 301L449 322M426 327V311"/>
+      <path stroke="#271633" stroke-width="5" d="M15 330L88 367M407 352L467 307M402 369L455 389"/>
+      <path fill="#ffbd6b" d="M101 363h13v5h-13zM124 366h13v5h-13zM154 369h13v5h-13zM322 365h14v5h-14zM349 362h14v5h-14zM379 357h13v5h-13z"/>
+    </g>
+    <clipPath id="surface">
+      <path d="M10 390H464V396H10ZM49 399H455V404H49ZM70 406H393V411H70ZM49 415H346V420H49ZM111 423H438V428H111ZM107 433H382V437H107ZM139 443H401V446H139ZM120 452H313V456H120ZM219 462H393V465H219ZM151 469H286V472H151ZM93 480H255V483H93ZM254 490H316V493H254ZM149 501H350V502H149ZM183 513H266V515H183Z"/>
+    </clipPath>
+  </defs>
+  <path fill="url(#ripple)" d="M0 390L274 384L480 391L260 395ZM58 403L318 400L437 405ZM92 417L256 415L382 417Z"/>
+  <g clip-path="url(#surface)" opacity=".53"><use href="#boat" transform="translate(0 536) scale(1 -.37)"/></g>
+  <use href="#boat"/>
+  <path stroke="#2b1d42" fill="none" stroke-width="3.4" opacity=".9" d="M48 389Q205 383 431 387M18 395L243 394M326 399L458 396M184 412L308 412M48 407H204M303 419H407M229 429H329"/>
+</svg>

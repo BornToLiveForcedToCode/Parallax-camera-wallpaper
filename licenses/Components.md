@@ -1,5 +1,7 @@
 # Сторонние компоненты
 
+- Для эффекта Fun использованы предоставленные пользователем GIF `explode.gif` и звук BluePrismatic — Roblox Explosion Sound Effect (`scene/explode.mp3`). Для Windows подготовлена копия `scene/explode.wav` в формате PCM без тишины в начале и конце.
+
 - OpenCV 4.11.0, профиль лица David Bradley, Princeton University. В `scene/lib/profile.bin` упакованы параметры локального `haarcascade_profileface.xml`. Уведомление и лицензия в [OpenCV-profile.txt](OpenCV-profile.txt). Скрипт `source/pack-profile.py` воспроизводит упаковку. Python и OpenCV не нужны для запуска обоев.
 
 - [Microsoft.Web.WebView2 1.0.3405.78](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3405.78) — Microsoft Corporation. См. WebView2.txt и WebView2-Notice.txt.

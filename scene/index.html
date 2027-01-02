@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'; img-src 'self' data:; media-src 'self' blob:">
   <title>Орбита</title>
-  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="ui.css?v=224">
+  <link rel="stylesheet" href="editor.css?v=222">
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -17,11 +18,31 @@
     <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+    <symbol id="pencil" viewBox="0 0 24 24"><path d="m4 15 12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM14 5l5 5"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="spark" viewBox="0 0 24 24"><path d="M9 3c0 7 2 9 7 10-6 1-7 3-7 9-1-6-2-8-8-9 6-1 7-3 8-10ZM19 2v7m-3.5-3.5h7M19 16v5m-2.5-2.5h5"/></symbol>
+    <symbol id="photo" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><circle cx="8" cy="9" r="1.6"/><path d="m3 18 5-5 3 3 5-6 5 6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="invisible" viewBox="0 0 24 24"><path d="M3 3l18 18M9 5q7-2 13 7l-3 4M5 8l-3 4q7 11 14 6"/></symbol>
+    <symbol id="undo" viewBox="0 0 24 24"><path d="M10 4 4 10l6 6M4 10h10q7 0 7 6v3"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+    <symbol id="move" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></symbol>
+    <symbol id="locked" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
+    <symbol id="unlocked" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0M12 14v3"/></symbol>
   </svg>
   <header>
     <div id="title">
       <svg class="brand" viewBox="0 0 36 36"><circle cx="18" cy="18" r="11.6"/><ellipse cx="18" cy="18" rx="18" ry="5.5" transform="rotate(-32 18 18)"/><circle cx="31" cy="7" r="2.1" fill="currentColor" stroke="none"/></svg>
       <strong>Орбита</strong>
+    </div>
+    <button id="edit" disabled title="Редактор обоев"><svg><use href="#pencil"/></svg>Редактор</button>
+    <div id="editingTitle"><span>Редактор</span><b>Моя сцена</b></div>
+    <div id="editActions">
+      <button id="discard">Отмена</button>
+      <button class="primary" id="saveScene"><svg viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>Сохранить</button>
     </div>
     <div class="chooser">
       <button id="prev" title="Предыдущая сцена (←)" aria-label="Предыдущая сцена"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
@@ -43,7 +64,57 @@
     <button id="exit" title="Выйти" aria-label="Выйти"><svg><use href="#close"/></svg></button>
   </header>
   <main>
-    <canvas id="space" aria-label="Интерактивная трёхмерная сцена"></canvas>
+    <div id="workbench">
+      <div id="editTools">
+        <div class="history">
+          <button id="undoEdit" title="Отменить (Ctrl+Z)" aria-label="Отменить правку"><svg><use href="#undo"/></svg></button>
+          <button id="redoEdit" title="Повторить (Ctrl+Shift+Z)" aria-label="Повторить правку"><svg><use href="#undo"/></svg></button>
+        </div>
+        <div class="segmented">
+          <button id="arrange" aria-pressed="true"><svg><use href="#move"/></svg>Расстановка</button>
+          <button id="live" aria-pressed="false"><svg><use href="#play"/></svg>Просмотр</button>
+        </div>
+        <span id="aspectLabel"></span>
+      </div>
+      <div id="mat"><div id="stage">
+        <canvas id="space" aria-label="Интерактивная сцена"></canvas>
+        <div id="selection" hidden><i></i><i></i><i></i><i></i></div>
+      </div></div>
+      <div id="editHint"><svg><use href="#cursor"/></svg><span id="tip"></span></div>
+    </div>
+    <aside id="studio" aria-label="Редактор обоев">
+      <div class="studioTabs">
+        <button id="layersTab" aria-pressed="true"><svg><use href="#stack"/></svg>Слои</button>
+        <button id="effectsTab" aria-pressed="false"><svg><use href="#spark"/></svg>Эффекты</button>
+      </div>
+      <div id="layerPane">
+        <div class="lineTitle"><h3>Фон</h3><button id="loadBack"><svg><use href="#photo"/></svg>Загрузить фон</button></div>
+        <button id="backTile"><img alt=""><span></span></button>
+        <input hidden type="file" id="backFile" accept="image/png,image/jpeg,image/webp">
+        <input hidden type="file" id="objectFile" multiple accept="image/png,image/jpeg,image/webp">
+        <div id="stock" aria-label="Встроенные фоны"></div>
+        <div id="templateActions">
+          <button id="clearLayers">Только фон</button>
+          <button id="example">Вернуть пример</button>
+        </div>
+        <div class="lineTitle"><h3>Объекты <small id="layerCount"></small></h3><button id="addLayer"><svg><use href="#plus"/></svg>Добавить</button></div>
+        <div id="layers"></div>
+        <div id="objectTools">
+          <button id="raise" title="На слой выше" aria-label="На слой выше"><svg><use href="#up"/></svg></button>
+          <button id="lower" title="На слой ниже" aria-label="На слой ниже"><svg><use href="#up"/></svg></button>
+          <button id="duplicate" title="Дублировать" aria-label="Дублировать"><svg><use href="#copy"/></svg></button>
+          <button id="removeLayer" title="Удалить объект (Delete)" aria-label="Удалить объект"><svg><use href="#trash"/></svg></button>
+        </div>
+        <div id="properties"></div>
+      </div>
+      <div id="effectPane" hidden>
+        <div class="lineTitle"><h3>Атмосфера</h3><button id="clearEffects">Выключить все</button></div>
+        <div id="effects"></div>
+        <p>Эффекты можно сочетать. Ползунки меняют интенсивность каждого эффекта.</p>
+      </div>
+      <button id="motionNotice" hidden>Включить движение объектов и эффектов</button>
+      <div id="editProgress" role="status" hidden>Загружаем…</div>
+    </aside>
     <aside id="inspector" hidden aria-label="Отладка трекинга">
       <div class="inspectTitle"><strong>Трекинг</strong><span id="sampleRate"></span>
         <button id="closeDebug" title="Закрыть (F3)" aria-label="Закрыть отладку"><svg><use href="#close"/></svg></button>
@@ -86,6 +157,17 @@
     <p id="loginHint">Последняя сцена откроется за значками без окна предпросмотра.</p>
     <label>Кадр сцены до запуска<input type="checkbox" id="backdrop" disabled></label>
     <p id="backdropNote">Заменяет фон или слайд-шоу Windows статичным кадром выбранной сцены. При выключении вернётся прежняя картинка.</p>
+    <h3>Fun</h3>
+    <label>Взрыв по кнопке «На рабочий стол»<input id="fun" type="checkbox" aria-controls="funControls"></label>
+    <div id="funControls" hidden>
+      <div>
+        <label for="funVolume">Громкость <output id="funLevel" for="funVolume"></output></label>
+        <input type="range" id="funVolume" min="0" max="100" step="1" value="30">
+      </div>
+      <button id="tryFun" title="Проверить взрыв без установки обоев"><svg><use href="#play"/></svg>Проверить</button>
+      <label id="funDevice" hidden>Вывод звука<select id="funOutput"><option value="">По умолчанию в Windows</option></select></label>
+      <p id="funError" role="status" hidden>Звук недоступен. Проверьте устройство вывода и файл scene/explode.wav.</p>
+    </div>
     <h3>Камера</h3>
     <label>При возврате<select id="returnView"><option value="0">С последнего ракурса</option><option value="1">Из центра</option></select></label>
     <p id="returnHint">Ракурс сохраняется, пока обои полностью закрыты. Через 5 минут сцена вернётся в центр.</p>
@@ -141,6 +223,8 @@
     <p>Кадры обрабатываются на этом компьютере без записи видео и звука. В режиме обоев трекинг продолжит работать. Чтобы остановить его, нажмите «Выключить» или выберите «Выключить камеру» в меню значка рядом с часами.</p>
     <div class="actions"><button id="cancel">Отмена</button><button class="primary" id="allow">Включить камеру</button></div>
   </dialog>
-  <script type="module" src="app.js?v=220"></script>
+  <dialog id="blast" aria-label="Взрыв"><img id="blastImage" alt=""></dialog>
+  <audio id="blastSound" preload="none" src="explode.wav"></audio>
+  <script type="module" src="app.js?v=224"></script>
 </body>
 </html>

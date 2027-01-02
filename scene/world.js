@@ -262,14 +262,15 @@ export async function makeWorld(canvas,initial='portal',antialias=true){
   const cam=new T.PerspectiveCamera(30,1,.03,175);
   const loader=new T.TextureLoader();
   let active,sequence=0;
-  async function select(id,reload=false){
+  async function select(id,reload=false,project){
     const serial=++sequence;
     if(reload||active?.id!==id){
       const scene=new T.Scene();
       try{
         const texture=src=>loader.loadAsync(src+'.png');
         const tree=src=>renderer.capabilities.isWebGL2?packedSnow(src).catch(()=>texture(src)):texture(src);
-        const update=id==='taiga'?winterForest(scene,...await Promise.all([tree('spruce'),tree('bough')])):
+        const update=id==='studio'?await (await import('./studio.js?v=222')).pictureScene(scene,project):
+          id==='taiga'?winterForest(scene,...await Promise.all([tree('spruce'),tree('bough')])):
           id==='boreal'?winterForest(scene):
           id==='space'?space(scene,...await Promise.all([texture('sky'),texture('planet'),buildAsteroids()])):
           createPlace(scene,id,id==='portal'?null:await texture(id));
@@ -301,7 +302,7 @@ export async function makeWorld(canvas,initial='portal',antialias=true){
     const aspect=W/H;
     const [x,y,z]=physicalEye(aspect,eye,options.diagonal,options.distance);
     projectWindow(cam,aspect,x,y,z);
-    active.update(time,aspect);
+    active.update(time,aspect,eye,options);
     renderer.render(active.scene,cam);
   }
   // Copy only the neutral 3D scene. UI, desktop windows and the diagnostic
@@ -314,6 +315,7 @@ export async function makeWorld(canvas,initial='portal',antialias=true){
     }finally{render(time,eye,options);}
   });
   render.select=select;
+  render.studio=()=>active?.id==='studio'?active.update:null;
   render.restore=()=>active?.id==='taiga'?select(active.id,true):Promise.resolve();
   return render;
 }

@@ -4,6 +4,90 @@ import {projectWindow,physicalEye} from '../scene/world.js';
 import {winterForest} from '../scene/taiga.js';
 import {HeadPose,EyeFilter,clamp} from '../scene/tracker.js';
 import {Pacer} from '../scene/pacer.js';
+import {background,example,layer,neutral,placement,viewpoint,importPhoto,setPin,hasMotion} from '../scene/studio.js';
+import {weather} from '../scene/weather.js';
+
+// A pin is tied to the image, even when the two layers have different depths.
+{
+  const {background:bg,layers:[,sail]}=example();
+  const epsilon=(a,b)=>assert(Math.abs(a-b)<1e-10);
+  const base=placement(bg,2,1.6,neutral);
+  const origin=placement(sail,8/9,1.6,neutral,0,0,base);
+  epsilon(origin.y,.655);
+  const water=(origin.y+.22*origin.h-base.y)/base.h;
+  assert(water>.085); // Far bank on fuji.png is 58.5% down the image.
+  for(const aspect of [9/16,1,1.6,16/9,21/9])for(const zoom of [102,112,180])
+    for(const sign of [1,-1])for(const z of [-1,0,1])for(const motion of ['still','float','drift'])
+      for(const t of [0,1,6,18])for(const height of [2,46,110]){
+        const eye={x:sign,y:-sign,z};
+        const back=placement({...bg,zoom,x:1,y:-1},2,aspect,eye);
+        const obj={...sail,motion,height};
+        const rect=placement(obj,8/9,aspect,eye,t,.8,back);
+        const free=placement({...obj,pinY:null},8/9,aspect,eye,t,.8,back);
+        epsilon((rect.y+.22*rect.h-back.y)/back.h,water);
+        epsilon(rect.x,free.x);
+        const both=placement({...obj,pinX:.32},8/9,aspect,eye,t,.8,back);
+        epsilon(both.x,back.x-.18*back.w);
+        epsilon(both.y,rect.y);
+        const onlyX=placement({...obj,pinX:0,pinY:null},8/9,aspect,eye,t,.8,back);
+        epsilon(onlyX.x,back.x-.5*back.w);
+        epsilon(onlyX.y,free.y);
+      }
+  const moving={...sail,motion:'drift'};
+  assert(hasMotion(moving));
+  assert(!hasMotion({...moving,motion:'float'}));
+  setPin(moving,'x',true,origin,base);
+  assert(!hasMotion(moving));
+  epsilon(placement(moving,8/9,1.6,neutral,0,0,base).x,origin.x);
+  const cropped=placement({...bg,x:-1,y:1,zoom:125},2,1.6,neutral);
+  const before=placement(moving,8/9,1.6,neutral,0,0,cropped);
+  for(const axis of ['x','y'])setPin(moving,axis,false,before,cropped);
+  const after=placement(moving,8/9,1.6,neutral,0,0,cropped);
+  epsilon(before.x,after.x);epsilon(before.y,after.y);
+  assert(hasMotion(moving));
+  console.log('OK: waterline, independent X and Y locks, both axes, zoom, drift, resize, crop and unlock');
+}
+
+// Cropping must never uncover the clear colour, even at both extremes of a
+// drag with maximum depth and a strongly off-axis viewpoint.
+{
+  const bg=background('fuji.png');
+  assert.equal(bg.zoom,112);
+  for(const aspect of [9/16,1,1.6,16/9,21/9])for(const ratio of [.15,.8,1.6,2,8]){
+    for(const zoom of [102,112,180])for(const depth of [0,40,100])
+      for(const x of [-1,0,1])for(const y of [-1,1])
+        for(const z of [-1,0,1])for(const k of [-1,1]){
+          const b=placement({...bg,x,y,zoom,depth},ratio,aspect,{x:k,y:-k,z});
+          assert(b.x-b.w/2<=1e-9 && b.x+b.w/2>=1-1e-9);
+          assert(b.y-b.h/2<=1e-9 && b.y+b.h/2>=1-1e-9);
+          assert(Math.abs(b.w*aspect/b.h-ratio)<1e-7);
+        }
+  }
+  const view=viewpoint({x:12,y:-6,z:8},50);
+  const obj=layer('sail.svg','A',40);
+  const fixed=placement({...obj,depth:0},1,1.6,view);
+  const close=placement(obj,1,1.6,view);
+  const far=placement(bg,2,1.6,view);
+  assert.equal(fixed.x,.5);assert.equal(fixed.y,.5);assert.equal(fixed.h,.4);
+  assert(close.x<.5&&close.y<.5&&far.x>.5&&far.y>.5&&close.h>.4);
+  assert.deepEqual(placement(obj,1,1.6,neutral,0),placement(obj,1,1.6,neutral,10));
+  assert.notEqual(placement({...obj,motion:'float'},1,1.6,neutral,1).y,.5);
+  assert.notEqual(placement({...obj,motion:'drift'},1,1.6,neutral,2).x,.5);
+  await assert.rejects(importPhoto(new Blob(['<svg/>'],{type:'image/png'}),true));
+  const scene=new Scene(),update=weather(scene),fx=example().effects;
+  update(0,1.6,neutral,fx);
+  assert.equal(scene.children.filter(o=>o.visible).length,1);
+  for(const k of Object.keys(fx))fx[k]=100;
+  update(2,1.6,view,fx);
+  assert(scene.children.every(o=>o.visible));
+  for(const obj of scene.children.filter(o=>o.geometry.isInstancedBufferGeometry)){
+    assert.equal(obj.geometry.instanceCount,obj.geometry.getAttribute('seed').count);
+  }
+  for(const k of Object.keys(fx))fx[k]=0;
+  update(3,1.6,view,fx);
+  assert(!scene.children.some(o=>o.visible));
+  console.log('OK: seamless 2D cover, aspect, depth, animation, file type, all weather presets and inactive effects');
+}
 
 const cam=new PerspectiveCamera(30,1,.05,140);
 for(const aspect of [1,16/10,16/9,21/9]) {

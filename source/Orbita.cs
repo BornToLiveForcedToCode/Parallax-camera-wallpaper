@@ -12,7 +12,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Орбита")]
 [assembly: AssemblyProduct("Орбита")]
 [assembly: AssemblyDescription("Объёмные обои с отслеживанием головы")]
-[assembly: AssemblyVersion("2.20.0.0")]
+[assembly: AssemblyVersion("2.24.0.0")]
 
 namespace Orbita {
 internal static class LoginShortcut {
@@ -59,6 +59,7 @@ internal sealed partial class Viewer : Form {
     Task<bool> loginProbe;
     string savedView;
     readonly Desktop desktop=new Desktop();
+    readonly Explosion explosion=new Explosion();
     WebView2 view=new WebView2();
     readonly NotifyIcon icon=new NotifyIcon();
     readonly Timer pulse=new Timer();
@@ -88,11 +89,13 @@ internal sealed partial class Viewer : Form {
     CoreWebView2 Web {get {return view.CoreWebView2;}}
 
     readonly bool distanceSetup;
-    internal Viewer(System.Threading.EventWaitHandle instance,bool startPinned,bool calibrate=false) {
-        Page=Origin+"index.html?v=220"+(startPinned?"&desktop=1":"");
+    bool openEditor;
+    internal Viewer(System.Threading.EventWaitHandle instance,bool startPinned,bool calibrate=false,bool edit=false) {
+        Page=Origin+"index.html?v=224"+(startPinned?"&desktop=1":"");
         warmup=OpenEnvironment();
         loginProbe=Task.Run(()=>LoginShortcut.Enabled());
         distanceSetup=calibrate;
+        openEditor=edit;
         wake=instance;
         Text="Орбита";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -119,6 +122,7 @@ internal sealed partial class Viewer : Form {
         icon.Icon=Icon;
         icon.Text="Орбита";
         menu.Items.Add("Вернуться в окно",null,delegate{Preview();});
+        menu.Items.Add("Редактор обоев",null,delegate{Preview();Post("editor");});
         center=menu.Items.Add("Задать центр",null,delegate{Post("center");});
         var returnView=new ToolStripMenuItem("При возврате");
         returnLast.Click+=delegate{Post("return-last");};
@@ -259,6 +263,7 @@ internal sealed partial class Viewer : Form {
         if(session)locked=pause;else suspended=pause;
         lastTick=DateTime.UtcNow;
         if(locked||suspended){
+            explosion.Cancel();
             ackBy=DateTime.MinValue;
             Post("suspend");return;
         }
@@ -277,6 +282,7 @@ internal sealed partial class Viewer : Form {
         }
     }
     void Rebuild(){
+        explosion.Cancel();
         var now=DateTime.UtcNow;
         if((now-lastRebuild).TotalSeconds>90)rebuildCount=0;
         if(++rebuildCount>3){Fail("Не удалось восстановить WebView2. Запустите «Орбиту» повторно.");return;}
@@ -313,7 +319,29 @@ internal sealed partial class Viewer : Form {
         }catch(Exception){Post("backdrop-error");}
         finally{frameBusy=false;}
     }
+    async void SoundCommand(string cmd){
+        var owner=view;
+        try{
+            if(cmd=="fx-outputs"){
+                string outputs=await Task.Run(()=>Explosion.Outputs());
+                if(!closing && owner==view)Post("fx-outputs "+outputs);
+                return;
+            }
+            if(cmd=="fx-stop"){explosion.Cancel();return;}
+            if(!ready||closing||suspended||locked||desktop.Active)return;
+            var parts=cmd.Split(new[]{' '},3);
+            int volume;
+            if(parts.Length!=3||parts[0]!="fx-play"||parts[2].Length>64||
+                !Int32.TryParse(parts[1],out volume)||volume<1||volume>100)return;
+            var file=Path.Combine(Application.StartupPath,"scene","explode.wav");
+            int ticket=explosion.Cancel();
+            await Task.Run(()=>explosion.Play(ticket,file,volume,parts[2]));
+        }catch(Exception){
+            if(!closing && owner==view)Post("fx-error");
+        }
+    }
     void Command(string cmd) {
+        if(cmd.StartsWith("fx-",StringComparison.Ordinal)){SoundCommand(cmd);return;}
         if(cmd=="backdrop-query" || cmd=="backdrop-restore" ||
            cmd.StartsWith("backdrop-enable ",StringComparison.Ordinal) ||
            cmd.StartsWith("backdrop-update ",StringComparison.Ordinal)){
@@ -348,6 +376,7 @@ internal sealed partial class Viewer : Form {
             if(!background)StartupSetting();
             BackgroundSetting("backdrop-query");
             if(distanceSetup)Post("calibrate-distance");
+            if(openEditor){openEditor=false;Post("editor");}
             if(rebuilding){
                 rebuilding=false;
                 if(desktop.Active)Post("desktop");
@@ -506,6 +535,7 @@ internal sealed partial class Viewer : Form {
     }
     protected override void OnFormClosing(FormClosingEventArgs e) {
         closing=true;
+        explosion.Cancel();
         SystemEvents.PowerModeChanged-=PowerChanged;
         SystemEvents.SessionSwitch-=SessionChanged;
         pulse.Stop();
@@ -523,6 +553,7 @@ internal static class Program {
     static void Main(string[] args){
         bool background=args.Length==1 && args[0]=="--wallpaper";
         bool calibrate=args.Length==1 && args[0]=="--calibrate";
+        bool edit=args.Length==1 && args[0]=="--editor";
         if(calibrate)Environment.ExitCode=2;
         bool first;
         using(var wake=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,
@@ -530,7 +561,7 @@ internal static class Program {
             if(!first){if(!background)wake.Set();return;}
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            try {Application.Run(new Viewer(wake,background,calibrate));}
+            try {Application.Run(new Viewer(wake,background,calibrate,edit));}
             catch(Exception ex){MessageBox.Show("Не удалось открыть приложение.\n"+ex.Message,"Орбита");}
         }
     }
